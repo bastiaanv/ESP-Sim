@@ -190,7 +190,7 @@ void air_info_blob(const air_state_t *st, bool corrupt, uint8_t out[AIR_INFO_LEN
     memset(out, 0, AIR_INFO_LEN);
     out[0] = 3;          /* sensorVersion */
     putf(out + 1, 1000.0f); /* ycept: the synthetic mapping's, not the vendor's */
-    putf(out + 5, 20.0f);   /* slope100 */
+    putf(out + 5, 5.0f);    /* slope100: inside the vendor calculation's range (2.5-8.1) */
     putf(out + 9, 20.0f);   /* slope */
     putf(out + 13, 0.99f);  /* r2 */
     putf(out + 17, 60.0f);  /* t90 */
@@ -858,7 +858,7 @@ static void start_info(air_t *a, int c, const uint8_t *p, size_t n, int64_t now)
         guard(a, "C0 02 (set app info / start, user id %u) not accepted: not applied", (unsigned)user);
     }
     uint8_t f[14] = {0xc0, 0x02};
-    float eapp = 0.30f, vref = 1.20f; /* made up */
+    float eapp = 0.075f, vref = 1.50f; /* made up, inside the vendor calculation's ranges (eapp 0.0385-0.11295, vref 1.4-1.6) */
     if (air_replaying(a)) {
         eapp = a->replay_data->eapp;
         vref = a->replay_data->vref;
