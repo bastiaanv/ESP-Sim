@@ -508,7 +508,7 @@ static void test_start_and_time(void)
     float eapp;
     uint32_t v = le32(af.sent[0].p + 2);
     memcpy(&eapp, &v, 4);
-    CHECK(eapp > 0.29f && eapp < 0.31f);
+    CHECK(eapp > 0.074f && eapp < 0.076f); /* inside the vendor calculation's range */
     CHECK(le32(af.sent[0].p + 10) == 600);
     CHECK(A.st.started);
     /* Time sync: C3 02 + Unix seconds. */
