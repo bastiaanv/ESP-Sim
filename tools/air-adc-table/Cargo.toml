@@ -1,0 +1,18 @@
+# The CareSens Air ADC table for the simulator (package SIM-AIR-ADC): for each glucose target the
+# steady raw value the phone's own Air calculation turns into that target. Test equipment only:
+# the sim's made-up factory info, nothing from a real sensor. Not medical advice.
+[package]
+name = "air-adc-table"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The phone's calculation exactly: the driver's OpenCalc (its profile) on the driver's input.
+# Paths: the rockit superproject beside this repository (../../../rockit from here).
+cgm-caresens-air = { path = "../../../rockit/drivers/caresens-air/crates/cgm-caresens-air", default-features = false, features = ["calc"] }
+caresens-air = { path = "../../../rockit/drivers/caresens-air/crates/caresens-air" }
+cgm-api = { path = "../../../rockit/interfaces/crates/cgm-api", default-features = false, features = ["ring-encode"] }
+kv-api = { path = "../../../rockit/interfaces/crates/kv-api" }
+
+[workspace]

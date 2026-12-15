@@ -1,0 +1,9 @@
+# The interfaces the driver names by its remote URL, from the rockit superproject beside this repo.
+[patch."file:///rockit-remotes/rockit-interfaces.git"]
+cgm-store = { path = "../../../rockit/interfaces/crates/cgm-store" }
+cold = { path = "../../../rockit/interfaces/crates/cold" }
+cgm-api = { path = "../../../rockit/interfaces/crates/cgm-api" }
+crc = { path = "../../../rockit/interfaces/crates/crc" }
+device-access = { path = "../../../rockit/interfaces/crates/device-access" }
+kv-api = { path = "../../../rockit/interfaces/crates/kv-api" }
+rig-plan = { path = "../../../rockit/interfaces/crates/rig-plan" }
