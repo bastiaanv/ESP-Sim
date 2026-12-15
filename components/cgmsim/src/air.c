@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "air.h"
+#include "air_adc_table.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -234,7 +235,27 @@ uint16_t air_adc(const air_rec_t *r, int i)
     x *= 0x5bd1e995u;
     x ^= x >> 15;
     int noise = (int)(x % 9) - 4;
-    int32_t v = AIR_ADC_BASE + AIR_ADC_PER_MGDL_X100 * g10 / 1000 + noise;
+    int32_t v = (int32_t)air_adc_of(r->seq, g10) + noise;
+    return (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+}
+
+int air_adc_band(uint32_t seq)
+{
+    if (seq < AIR_ADC_BAND_FIRST) {
+        return 0;
+    }
+    uint32_t b = 1 + (seq - AIR_ADC_BAND_FIRST) / AIR_ADC_BAND_STEP;
+    return b >= AIR_ADC_BANDS ? AIR_ADC_BANDS - 1 : (int)b;
+}
+
+uint16_t air_adc_of(uint32_t seq, int32_t g10)
+{
+    const uint16_t *row = air_adc_table[air_adc_band(seq)];
+    const int32_t n = AIR_ADC_TABLE_HI - AIR_ADC_TABLE_LO;
+    int32_t k10 = g10 - AIR_ADC_TABLE_LO * 10; /* tenths above the table's first mg/dL */
+    int32_t k = k10 < 0 ? 0 : k10 >= n * 10 ? n - 1 : k10 / 10; /* the segment, ends extended */
+    int32_t a = row[k], b = row[k + 1];
+    int32_t v = a + (b - a) * (k10 - k * 10) / 10;
     return (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
 }
 

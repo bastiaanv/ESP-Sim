@@ -67,9 +67,10 @@ static inline bool air_chr_secure(air_chr_t c)
 #define AIR_STATE_VERSION 2 /* 2: the replay flag */
 #define AIR_HANG_UP_TICKS 3 /* air_service calls (100 ms each on the board) of quiet after the records */
 
-/* The synthetic glucose-to-ADC mapping: adc = BASE + PER_X100 * mg/dL / 100. */
-/* Fitted to the vendor calculation with the factory values below (eapp 0.075, vref 1.50,
- * slope100 5.0), so an app running it shows the intended glucose within about 5% (55-400 mg/dL). */
+/* The factory ycept and slope the sim's info gives (made up, inside the vendor calculation's
+ * ranges). The raw values themselves come from air_adc_table.h (package SIM-AIR-ADC): per record
+ * band, the steady value the phone's calculation turns into each mg/dL, so an app running it
+ * shows the intended glucose (40-400 mg/dL) at every age of the session, not only the first day. */
 #define AIR_ADC_BASE 1987
 #define AIR_ADC_PER_MGDL_X100 1349
 
@@ -300,5 +301,10 @@ void air_replay_info_blob(const air_replay_t *rp, bool corrupt, uint8_t out[AIR_
 extern const uint16_t air_info_chunks[5];
 /* The synthetic ADC value of sample i (0..29) of a record. */
 uint16_t air_adc(const air_rec_t *r, int i);
+/* The raw value (no noise) for g10 tenths of a mg/dL at record seq: the table's band for seq,
+ * interpolated between whole mg/dL, extended past 40 and 400 on the end slopes. */
+uint16_t air_adc_of(uint32_t seq, int32_t g10);
+/* The table band record seq reads from. */
+int air_adc_band(uint32_t seq);
 /* The sensor's clock now. */
 uint32_t air_sensor_time(const air_state_t *st, int64_t now);
