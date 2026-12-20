@@ -121,6 +121,7 @@
       <button type="button" data-kind="6">Dexcom G6</button>
       <button type="button" data-kind="7">Dexcom G7</button>
       <button type="button" data-kind="10">CareSens Air</button>
+      <button type="button" data-kind="11">Eversense 365</button>
     </div>
     <div class="muted" style="margin-top:10px">One sensor at a time; starting one replaces the current sensor. Made-up readings: use only a test phone that controls no real pump or pod.</div>
   </section>
@@ -235,6 +236,43 @@
         <div style="flex:0"><button id="airKeySet">Save key</button></div>
       </div>
       <div class="muted" style="margin-top:8px">Kept in the board's flash, never shown and never in the repository. With no key the check is skipped and the sensor answers “passed”. The raw readings are made from the glucose below by a synthetic mapping, not the vendor's: the app's glucose will not equal the panel's.</div>
+    </div>
+
+    <div class="subbox" id="evBox" hidden>
+      <h3>Eversense 365 (simulated)</h3>
+      <dl>
+        <dt>Serial</dt><dd id="evSerial">—</dd>
+        <dt>Link</dt><dd id="evLink">—</dd>
+        <dt>Authentication</dt><dd id="evAuth">—</dd>
+        <dt>Records</dt><dd id="evRecords">—</dd>
+        <dt>Transmitter clock</dt><dd id="evClock">—</dd>
+        <dt>App</dt><dd id="evApp">—</dd>
+        <dt>Calibrations</dt><dd id="evCals">—</dd>
+      </dl>
+      <div class="row">
+        <div><label for="evSerialIn">Serial for a new transmitter (blank: a made-up SIM one)</label><input id="evSerialIn" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SIM0042"></div>
+        <div style="flex:0"><button class="primary" id="evNew">Start a new 365</button></div>
+      </div>
+      <div class="muted" style="margin-top:8px">It advertises the service c3230001-… and “D” plus the serial. The key exchange (AuthenticateV2 start) is not simulated: the link stays unencrypted, so an unmodified EversenseKit stops after the start step.</div>
+      <div class="row" style="margin-top:10px">
+        <div><label for="evBatteryIn">Battery (%)</label><input type="number" id="evBatteryIn" min="0" max="100" step="1"></div>
+        <div><label for="evSignalIn">Signal (%)</label><input type="number" id="evSignalIn" min="0" max="100" step="1"></div>
+        <div style="flex:0"><button id="evTxSet">Apply</button></div>
+      </div>
+      <div class="row">
+        <div><label for="evAlarmIn">Alarm</label>
+          <select id="evAlarmIn">
+            <option value="-1">None</option>
+            <option value="14">Low glucose (14)</option>
+            <option value="15">High glucose (15)</option>
+            <option value="6">Sensor AWOL / no signal (6)</option>
+            <option value="31">Very low battery (31)</option>
+            <option value="11">Calibration required (11)</option>
+            <option value="0">Critical fault (0)</option>
+          </select></div>
+        <div style="flex:0"><button id="evAlarmSet">Raise</button></div>
+      </div>
+      <div class="muted" style="margin-top:8px">A raised alarm is pushed (44 03) once a session is up, and listed as active until set to None.</div>
     </div>
 
     <div class="subbox">
@@ -428,11 +466,11 @@ function posixTZ(){
 
 /* ---- CGM ---- */
 const CGM_STATES = {1:'Stopped',2:'Warm-up',4:'Needs first calibration',5:'Needs second calibration',6:'OK',7:'Needs calibration',16:'Session failed',18:'Temporary issue',24:'Expired',25:'Sensor failed',26:'Session ended'};
-const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air'};
+const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air',11:'Eversense 365'};
 let cgmEdited = {}, cgmStatus = null, cgmFetched = 0, cgmFetchedAt = 0;
 ['cgmGlucoseIn','cgmTrendIn','cgmStateIn','cgmBattery','g6Id','cgmSourceIn','cgmIsfIn','cgmIcrIn','cgmBasalIn',
  'airChangesIn','airConnsIn','airPrevIn','airSameIn','airSwIn','airHsIn','airAcceptStartIn','airAcceptTimeIn','airPushIn',
- 'airGapIn','airCrcIn','airEndIn','airHangUpIn','airBurstIn']
+ 'airGapIn','airCrcIn','airEndIn','airHangUpIn','airBurstIn','evBatteryIn','evSignalIn','evAlarmIn']
   .forEach(id=>{ const e=$(id); if(e) e.oninput=()=>cgmEdited[id]=true; });
 
 async function cgmSend(body, done){
@@ -449,9 +487,10 @@ async function cgmSend(body, done){
 document.querySelectorAll('#cgmSel button').forEach(b=>b.onclick=()=>{
   const k = +b.dataset.kind;
   const id = k===6 ? $('g6Id').value.trim().toUpperCase() : '';
-  const what = k===6 ? (id ? 'a G6 transmitter '+id : 'a new G6 transmitter') : k===7 ? 'a new G7 sensor' : k===10 ? 'a new CareSens Air (simulated)' : 'no CGM';
+  const what = k===6 ? (id ? 'a G6 transmitter '+id : 'a new G6 transmitter') : k===7 ? 'a new G7 sensor' : k===10 ? 'a new CareSens Air (simulated)' : k===11 ? 'a new Eversense 365 (simulated)' : 'no CGM';
   if(k && !sure('Start '+what+'? Use it only with a test phone that controls no real pump or pod.')) return;
   if(k===10){ airNew(); return; }
+  if(k===11){ evNew(); return; }
   cgmSend({command:'cgmNew', kind:k, id:id}, k ? 'Started '+what : 'CGM off');
 });
 /* The CareSens Air's box. */
@@ -481,6 +520,26 @@ $('airForgetAll').onclick = ()=>{ if(sure('Empty the bond slot and reset the dev
 $('airReset').onclick = ()=>{ if(sure('Send a transmitter reset (CD 02) and forget the bond?')) cgmSend({command:'airReset'}, 'Transmitter reset sent'); };
 $('airKeySet').onclick = ()=>{ const k=$('airKeyIn').value; $('airKeyIn').value='';
   cgmSend({command:'airKey', key:k}, k ? 'App key saved' : 'App key cleared'); };
+/* The Eversense 365's box. */
+function evNew(){ cgmSend({command:'cgmNew', kind:11, serial:$('evSerialIn').value.trim().toUpperCase()}, 'Started an Eversense 365 (simulated)'); }
+$('evNew').onclick = ()=>{ if(!sure('Start a new Eversense 365? Its records start again.')) return; evNew(); };
+$('evTxSet').onclick = async ()=>{ cgmEdited.evBatteryIn=cgmEdited.evSignalIn=false;
+  await cgmSend({command:'evBattery', percent:+$('evBatteryIn').value}, 'Battery set');
+  cgmSend({command:'evSignal', percent:+$('evSignalIn').value}, 'Battery and signal set'); };
+$('evAlarmSet').onclick = ()=>{ cgmEdited.evAlarmIn=false; const c=+$('evAlarmIn').value;
+  cgmSend({command:'evAlarm', code:c}, c<0 ? 'Alarm cleared' : 'Alarm raised'); };
+function showEv(v, now){
+  $('evSerial').textContent = v.serial+' ('+v.name+')';
+  $('evLink').textContent = v.connected ? 'connected, MTU '+v.mtu+(v.notify ? ', notifications on' : ', notifications off')+' · '+v.requests+' requests, last '+v.lastCommand : v.advertising ? 'advertising' : 'not advertising';
+  const auths = {none:'not started', whoAmI:'who-am-I answered', identity:'identity received (not checked)', started:'start received: no session key (key exchange not simulated)', session:'session up'};
+  $('evAuth').textContent = auths[v.auth] || v.auth;
+  $('evRecords').textContent = v.stored ? v.stored+' stored, '+v.firstRecord+' to '+v.lastRecord+', newest '+ago(now-(v.lastRecordT-v.clockOffset))+' ago' : 'none yet';
+  $('evClock').textContent = v.clockOffset ? (v.clockOffset>0?'+':'')+v.clockOffset+' s from the board (set by the app)' : 'the board\u2019s';
+  $('evApp').textContent = v.appVersion ? 'version '+v.appVersion : '—';
+  $('evCals').textContent = v.calibrations ? v.calibrations+', last '+v.lastCalibration+' mg/dL' : 'none';
+  const set=(id,val)=>{ if(!cgmEdited[id] && document.activeElement!==$(id)) $(id).value=val; };
+  set('evBatteryIn', v.battery); set('evSignalIn', v.signal); set('evAlarmIn', String(v.alarm));
+}
 function showAir(a, now){
   $('airSerial').textContent = a.serial+' ('+a.name+')';
   $('airPin').textContent = a.pin;
@@ -563,9 +622,11 @@ function showCgm(c){
   $('g6Box').hidden = kind!==6;
   $('g7Box').hidden = kind!==7;
   $('airBox').hidden = kind!==10;
-  /* The Air's radio is air.c's: advertising and sending a reading on demand are the Dexcoms' only. */
-  ['cgmAdv', 'cgmSend', 'cgmDexDebugNote'].forEach(id=>{ $(id).hidden = kind===10; });
+  $('evBox').hidden = kind!==11;
+  /* The Air's and the 365's radios are their own: advertising and sending a reading on demand are the Dexcoms' only. */
+  ['cgmAdv', 'cgmSend', 'cgmDexDebugNote'].forEach(id=>{ $(id).hidden = kind===10 || kind===11; });
   if(kind===10 && c.air) showAir(c.air, now);
+  if(kind===11 && c.ev365) showEv(c.ev365, now);
   if(kind===6 && document.activeElement!==$('g6Id') && !$('g6Id').value) $('g6Id').value = c.id || '';
   if(kind===6){
     $('g6Code').textContent = c.sensorCode || '—';
@@ -581,11 +642,11 @@ function showCgm(c){
   $('cgmArrow').textContent = tt.arrow; $('cgmTrendTxt').textContent = tt.text;
   const st = CGM_STATES[c.state] || ('state '+c.state);
   chip($('cgmState'), st+(c.forcedState?' (set)':''), c.state===6 ? 'ok' : c.state===2 ? 'warn' : 'bad');
-  $('cgmDevice').textContent = kind===6 ? 'Dexcom G6, transmitter '+c.id+' ('+c.name+')' : kind===10 ? 'CareSens Air (simulated), '+c.name+' — raw values only' : 'Dexcom G7, '+c.name;
+  $('cgmDevice').textContent = kind===6 ? 'Dexcom G6, transmitter '+c.id+' ('+c.name+')' : kind===10 ? 'CareSens Air (simulated), '+c.name+' — raw values only' : kind===11 ? 'Eversense 365 (simulated), '+c.name : 'Dexcom G7, '+c.name;
   $('cgmAge').textContent = ago(now-(kind===6 ? c.sessionStart||now : c.activated))+(kind===6 && !c.sessionStart ? ' (no session)' : '')
     +(c.warmupDone>now ? ', warm-up ends in '+ago(c.warmupDone-now) : '');
   $('cgmLast').textContent = c.last ? (c.last.glucose ? c.last.glucose+' mg/dL' : 'no glucose')+', '+ago(now-c.last.t)+' ago, '+(c.last.sent ? 'sent' : 'not yet sent') : 'none';
-  $('cgmLink').textContent = kind===10 && c.air ? (c.air.conns ? c.air.conns+' central(s) connected' : c.signalLoss ? 'signal loss: not advertising' : 'advertising') : c.connected ? 'phone connected' : c.signalLoss ? 'signal loss: not advertising' : c.advertising ? 'advertising' : 'waiting for the next reading';
+  $('cgmLink').textContent = kind===11 && c.ev365 ? (c.ev365.connected ? 'phone connected' : c.signalLoss ? 'signal loss: not advertising' : 'advertising') : kind===10 && c.air ? (c.air.conns ? c.air.conns+' central(s) connected' : c.signalLoss ? 'signal loss: not advertising' : 'advertising') : c.connected ? 'phone connected' : c.signalLoss ? 'signal loss: not advertising' : c.advertising ? 'advertising' : 'waiting for the next reading';
   if(!cgmEdited.cgmStateIn) $('cgmStateIn').value = String(c.forcedState);
   $('cgmLossBtn').textContent = c.signalLoss ? 'Stop simulating signal loss' : 'Simulate signal loss';
   $('cgmAdv').textContent = c.advertising ? 'Stop advertising' : 'Advertise now';

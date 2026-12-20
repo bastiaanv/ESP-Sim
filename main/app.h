@@ -5,6 +5,7 @@
 #include "air.h"
 #include "cgm.h"
 #include "dash.h"
+#include "eversense.h"
 #include "medtrum.h"
 #include "screen.h"
 #include "ypso.h"
@@ -40,6 +41,10 @@ void ble_air_disconnect(void *ctx, int slot);
 void ble_air_advertise(void *ctx, bool on, const char *name, const uint8_t addr[6]);
 void ble_air_forget(void *ctx, const air_peer_t *peer);
 bool ble_air_adv_active(void *ctx); /* the CGM's advertising set is on air */
+/* The ev_io_t radio half: the Eversense 365 on the CGM's advertising set, one link. */
+void ble_ev_send(void *ctx, const uint8_t *p, size_t n);
+void ble_ev_disconnect(void *ctx);
+void ble_ev_advertise(void *ctx, bool on, const char *name, const uint8_t addr[6]);
 void ble_diag_line(void);           /* logs the radio's links and advertising sets */
 void ble_adv_watch(int64_t now);    /* once a second: start again a set left off (adv_watch.c) */
 
@@ -70,6 +75,13 @@ bool air_app_may_pair(int slot, uint32_t *pin);
 void air_app_on_encrypted(int slot, const air_peer_t *id, bool authenticated);
 int air_app_on_write(int slot, air_chr_t chr, const uint8_t *p, size_t n);
 size_t air_app_on_read(int slot, air_chr_t chr, uint8_t *out, size_t cap);
+/* cgm_app.c: the simulated Eversense 365, when it is the board's CGM. */
+bool cgm_app_is_ev(void);
+void ev_app_on_connect(void);
+void ev_app_on_disconnect(void);
+void ev_app_on_mtu(uint16_t mtu);
+void ev_app_on_subscribe(bool on);
+void ev_app_on_write(const uint8_t *p, size_t n);
 
 /* main.c: the pod's state, read-only (the CGM's virtual person reads its
  * deliveries); NULL when the board is another pump. */
@@ -174,6 +186,8 @@ void store_save_air(void *ctx, const air_state_t *st);
 /* The CareSens Air's vendor app key (AIR_KEY_LEN bytes), from the panel; never in the repository. */
 bool store_load_air_key(uint8_t key[AIR_KEY_LEN]);
 void store_save_air_key(const uint8_t *key); /* NULL: erase */
+bool store_load_ev(ev_state_t *st);
+void store_save_ev(void *ctx, const ev_state_t *st);
 
 /* panel.c: Wi-Fi (station or access point) and the HTTP control panel. */
 void panel_start(dash_pod_t *pod);

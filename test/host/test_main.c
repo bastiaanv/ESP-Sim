@@ -665,6 +665,7 @@ static void test_end_to_end(void)
 void test_o5_all(void);
 void test_cgm_all(void);
 void test_air_all(void);
+void test_eversense_all(void);
 void test_ypso_all(void);
 
 int main(void)
@@ -680,6 +681,7 @@ int main(void)
     test_o5_all();
     test_cgm_all();
     test_air_all();
+    test_eversense_all();
     test_ypso_all();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

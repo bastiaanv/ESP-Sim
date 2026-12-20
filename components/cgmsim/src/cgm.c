@@ -33,6 +33,7 @@
 #define G7_WARMUP (27 * 60)
 #define G7_SESSION (10 * 86400 + 12 * 3600) /* 10 days, and the 12-hour grace period */
 #define AIR_SESSION_S (15 * 86400)           /* CareSens Air: 15 days */
+#define E365_SESSION_S (365 * 86400)
 #define WINDOW 60    /* seconds of advertising per reading */
 #define IDLE_END 3   /* seconds of quiet, once the reading is out, before hanging up */
 #define CONN_MAX 30  /* seconds a connection may last */
@@ -152,6 +153,8 @@ void cgm_name(const cgm_state_t *st, char out[16])
         snprintf(out, 16, "DXCM%s", st->id);
     } else if (st->kind == CGM_AIR) {
         snprintf(out, 16, "CSAir %s", st->id);
+    } else if (st->kind == CGM_E365) {
+        snprintf(out, 16, "D%s", st->id);
     } else {
         out[0] = 0;
     }
@@ -233,13 +236,15 @@ void cgm_state_fresh(cgm_state_t *st, cgm_kind_t kind, const char *id, int64_t n
         random_chars(st->id, 2);
     } else if (kind == CGM_AIR) {
         snprintf(st->id, sizeof st->id, "%.4s", id ? id : "0000");
+    } else if (kind == CGM_E365) {
+        snprintf(st->id, sizeof st->id, "%s", id ? id : "");
     }
     dash_random(st->addr, 6);
     st->addr[5] |= 0xc0; /* a random static address */
     st->activated = now;
     st->session_start = now;
     /* The Air sends raw values from the start: the app's algorithm does its own warm-up. */
-    st->warmup_done = now + (kind == CGM_G6 ? G6_WARMUP : kind == CGM_AIR ? 0 : G7_WARMUP);
+    st->warmup_done = now + (kind == CGM_G6 ? G6_WARMUP : kind == CGM_AIR || kind == CGM_E365 ? 0 : G7_WARMUP);
     if (kind == CGM_G6) {
         g6_new_code(st);
     }
@@ -258,7 +263,9 @@ uint8_t cgm_current_state(const cgm_state_t *st, int64_t now)
         if (!st->session_start || now - st->session_start >= G6_SESSION) {
             return CGM_STATE_STOPPED;
         }
-    } else if (now - st->activated >= (st->kind == CGM_AIR ? AIR_SESSION_S : G7_SESSION)) {
+    } else if (now - st->activated >= (st->kind == CGM_AIR    ? AIR_SESSION_S
+                                       : st->kind == CGM_E365 ? E365_SESSION_S
+                                                              : G7_SESSION)) {
         return CGM_STATE_G7_SESSION_ENDED;
     }
     if (now < st->warmup_done) {
@@ -493,8 +500,8 @@ void cgm_tick(cgm_t *c)
         logf_(c, "next reading was due at slot %u, now at %u: resetting", (unsigned)st->next_n, (unsigned)n);
         st->next_n = n;
     }
-    if (st->kind == CGM_AIR) {
-        /* The Air's radio is air.c's: only the readings are made here. */
+    if (st->kind == CGM_AIR || st->kind == CGM_E365) {
+        /* Their radios are air.c's and eversense.c's: only the readings are made here. */
         if (st->n_hist == 0 || n >= st->next_n) {
             make_reading(c, n, now);
             st->next_n = n + 1;
@@ -1027,7 +1034,7 @@ void cgm_force_reading(cgm_t *c)
 {
     cgm_state_t *st = &c->st;
     int64_t now = c->io->now(c->io->ctx);
-    if (st->kind == CGM_OFF || st->kind == CGM_AIR) {
+    if (st->kind == CGM_OFF || st->kind == CGM_AIR || st->kind == CGM_E365) {
         return;
     }
     /* An extra reading, stamped now, with a random glucose. The schedule is not
@@ -1135,7 +1142,7 @@ void cgm_new_sensor(cgm_t *c, cgm_kind_t kind, const char *id)
     char name[16];
     cgm_name(&c->st, name);
     logf_(c, "new %s: %s",
-          kind == CGM_G6 ? "G6 transmitter" : kind == CGM_G7 ? "G7 sensor" : kind == CGM_AIR ? "CareSens Air" : "(off)",
+          kind == CGM_G6 ? "G6 transmitter" : kind == CGM_G7 ? "G7 sensor" : kind == CGM_AIR ? "CareSens Air" : kind == CGM_E365 ? "Eversense 365" : "(off)",
           name);
 }
 
