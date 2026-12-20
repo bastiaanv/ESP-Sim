@@ -962,6 +962,60 @@ static uint16_t adv_link(const struct ble_gap_event *event)
                : BLE_HS_CONN_HANDLE_NONE;
 }
 
+/* A phone pairing again over a pump bond kept here. NimBLE goes on only once
+ * the old bond is gone, but an attempt nobody finishes (Android re-pairs by
+ * itself after one failed encryption; no one types the passkey) must not cost
+ * the bond the phone still holds. So the old bond is kept aside and written
+ * back if the new pairing fails or the link closes first; a real pump keeps
+ * its bond unless a new pairing completes. */
+static struct {
+    bool held;
+    uint16_t conn;
+    bool has_ours, has_theirs;
+    struct ble_store_value_sec ours, theirs;
+} pump_repair;
+
+static void pump_repair_begin(uint16_t conn, const ble_addr_t *peer)
+{
+    union ble_store_key k = {0};
+    k.sec.peer_addr = *peer;
+    memset(&pump_repair, 0, sizeof pump_repair);
+    store_ns_force = 0; /* the pump's bond only */
+    pump_repair.has_ours = ble_store_read_our_sec(&k.sec, &pump_repair.ours) == 0;
+    pump_repair.has_theirs = ble_store_read_peer_sec(&k.sec, &pump_repair.theirs) == 0;
+    ble_store_util_delete_peer(peer);
+    store_ns_force = -1;
+    pump_repair.held = pump_repair.has_ours || pump_repair.has_theirs;
+    pump_repair.conn = conn;
+    ESP_LOGI(TAG, "a phone pairs with the pump again: its old bond kept aside until the new one completes");
+}
+
+/* The new pairing ended: kept (ok) or the old bond written back. */
+static void pump_repair_end(uint16_t conn, bool ok)
+{
+    if (!pump_repair.held || pump_repair.conn != conn) {
+        return;
+    }
+    pump_repair.held = false;
+    if (ok) {
+        ESP_LOGI(TAG, "the new pump bond completed: the old one stays forgotten");
+        return;
+    }
+    store_ns_force = 0;
+    if (pump_repair.has_ours) {
+        ble_store_write_our_sec(&pump_repair.ours);
+    }
+    if (pump_repair.has_theirs) {
+        ble_store_write_peer_sec(&pump_repair.theirs);
+    }
+    store_ns_force = -1;
+    if (pump_repair.has_theirs && pump_repair.theirs.irk_present) {
+        ble_hs_pvcy_add_entry(pump_repair.theirs.peer_addr.val, pump_repair.theirs.peer_addr.type,
+                              pump_repair.theirs.irk);
+    }
+    ESP_LOGI(TAG, "the new pump pairing did not complete: the old bond is back");
+}
+
 static void pod_link_up(uint16_t h)
 {
     if (pod_conn == h || !link_exists(h)) {
@@ -992,6 +1046,7 @@ static int pod_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "phone disconnected from the %s (reason 0x%x)", ypso_mode ? "YpsoPump" : "pod",
                  event->disconnect.reason);
+        pump_repair_end(event->disconnect.conn.conn_handle, false);
         pod_conn = BLE_HS_CONN_HANDLE_NONE;
         passkey_shown = -1;
         if (ypso_mode) {
@@ -1020,6 +1075,7 @@ static int pod_gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "pump link encryption %s (status %d)", event->enc_change.status == 0 ? "on" : "failed",
                  event->enc_change.status);
         passkey_shown = -1;
+        pump_repair_end(event->enc_change.conn_handle, event->enc_change.status == 0);
         if (event->enc_change.status == 0) {
             struct ble_gap_conn_desc d;
             if (ble_gap_conn_find(event->enc_change.conn_handle, &d) == 0) {
@@ -1046,10 +1102,11 @@ static int pod_gap_event(struct ble_gap_event *event, void *arg)
         }
         break;
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
-        /* The phone lost its bond and pairs again: forget the old one. */
+        /* The phone pairs again over its kept bond: the old one aside until
+         * the new pairing completes (pump_repair_begin). */
         struct ble_gap_conn_desc desc;
         if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
-            ble_store_util_delete_peer(&desc.peer_id_addr);
+            pump_repair_begin(event->repeat_pairing.conn_handle, &desc.peer_id_addr);
         }
         return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
