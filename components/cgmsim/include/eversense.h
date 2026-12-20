@@ -1,11 +1,11 @@
 /*
- * A simulated Senseonics Eversense 365 transmitter, as EversenseKit sees one.
+ * A simulated Senseonics Eversense 365 or E3 transmitter, as EversenseKit sees one.
  *
  * TEST EQUIPMENT ONLY: the glucose readings are made up. Never let an app
  * that controls a real pump or pod read them. Not medical advice.
  *
- * The protocol follows EversenseKit (the Eversense 365 path). The
- * AuthenticateV2 key exchange is not simulated: the link stays plaintext.
+ * The protocols follow EversenseKit. The 365's AuthenticateV2 key exchange is
+ * not simulated: its link stays plaintext. The E3 has no encryption.
  *
  * "Eversense" is a trademark of Senseonics, Inc. This is an independent tool,
  * not made or endorsed by Senseonics.
@@ -18,17 +18,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Service c3230001-9308-47ae-ac12-3d030892a211 */
+/* Service c3230001-9308-47ae-ac12-3d030892a211, with the model's two characteristics:
+ * 365: c3230002 (the app writes), c3230003 (notified).
+ * E3: 6eb0f021-a7ba-7e7d-66c9-6d813f01d273 (the app writes), 6eb0f024-bd60-7aaa-25a7-0029573f4f23 (notified). */
 typedef enum {
-    EV_CHR_REQUEST = 0, /* c3230002: the app writes */
-    EV_CHR_RESPONSE,    /* c3230003: the transmitter notifies */
+    EV_CHR_REQUEST = 0,
+    EV_CHR_RESPONSE,
     EV_CHR_COUNT,
 } ev_chr_t;
+
+typedef enum {
+    EV_MODEL_365 = 0,
+    EV_MODEL_E3 = 1,
+} ev_model_t;
 
 #define EV_SERIAL_LEN 7
 #define EV_SENSOR_ID_LEN 10
 #define EV_STORE 144
-#define EV_STATE_VERSION 1
+#define EV_STATE_VERSION 2
 #define EV_GLUCOSE_RECORD_LEN 193
 #define EV_LOG_HEADER_LEN 7
 #define EV_LOG_MAX_RECORDS 21 /* EversenseKit asks for at most 20 pages back: from..to is 21 records */
@@ -37,6 +44,71 @@ typedef enum {
 #define EV_MTU_MAX 517
 #define EV_KEEPALIVE_EVERY 60
 #define EV_SESSION (365 * 86400)
+#define EV_E3_SESSION (180 * 86400)
+#define EV_E3_KEEPALIVE_ID 0x50
+
+/* E3 command ids; the answer's id is the command's | 0x80 */
+#define EV_E3_PING 0x01
+#define EV_E3_SET_DATETIME 0x07
+#define EV_E3_CURRENT_GLUCOSE 0x08
+#define EV_E3_GLUCOSE_RANGE 0x0e
+#define EV_E3_ALERTS_STATUS 0x10
+#define EV_E3_BG_RANGE 0x17
+#define EV_E3_GET_DATETIME 0x19
+#define EV_E3_READ_1 0x2a
+#define EV_E3_WRITE_1 0x2b
+#define EV_E3_READ_2 0x2c
+#define EV_E3_WRITE_2 0x2d
+#define EV_E3_READ_4 0x2e
+#define EV_E3_WRITE_4 0x2f
+#define EV_E3_CALIBRATE 0x3c
+#define EV_E3_SAVE_BONDING 0x69
+#define EV_E3_GLUCOSE_LOG 0x70
+#define EV_E3_ENTER_DIAG 0x76
+#define EV_E3_EXIT_DIAG 0x77
+#define EV_E3_ERROR 0x80
+#define EV_E3_ERR_INVALID_COMMAND 3
+#define EV_E3_ERR_INVALID_CRC 4
+#define EV_E3_ERR_INVALID_LENGTH 5
+#define EV_E3_ON 0x55 /* the E3's "true" in a one-byte register */
+
+/* E3 flash registers EversenseKit reads or writes (FlashMemory in its CommandOperations.swift) */
+#define EV_E3_REG_SW_VERSION 0x000a
+#define EV_E3_REG_SW_VERSION_EXT 0x00a2
+#define EV_E3_REG_MMA_FEATURES 0x0137
+#define EV_E3_REG_BATTERY 0x0406
+#define EV_E3_REG_CAL_READINESS 0x040a
+#define EV_E3_REG_NEXT_CAL_DATE 0x0470
+#define EV_E3_REG_NEXT_CAL_TIME 0x0472
+#define EV_E3_REG_ONE_CAL_PHASE 0x0496
+#define EV_E3_REG_SIGNAL_RAW 0x049d
+#define EV_E3_REG_SENSOR_ID 0x088c
+#define EV_E3_REG_INSERTION_DATE 0x0890
+#define EV_E3_REG_INSERTION_TIME 0x0892
+#define EV_E3_REG_CAL_PHASE 0x089c
+#define EV_E3_REG_CALS_IN_PHASE 0x08a1
+#define EV_E3_REG_LAST_CAL_DATE 0x08a3
+#define EV_E3_REG_LAST_CAL_TIME 0x08a5
+#define EV_E3_REG_BLE_DISCONNECT 0x08b2
+#define EV_E3_REG_VIBRATE 0x0902
+#define EV_E3_REG_APP_VERSION 0x0b4b
+#define EV_E3_REG_RATE_FALL 0x1011
+#define EV_E3_REG_RATE_RISE 0x1012
+#define EV_E3_REG_PRED_FALL_TIME 0x1021
+#define EV_E3_REG_PRED_RISE_TIME 0x1022
+#define EV_E3_REG_RATE_FALL_ON 0x1025
+#define EV_E3_REG_RATE_RISE_ON 0x1026
+#define EV_E3_REG_PRED_LOW_ON 0x1027
+#define EV_E3_REG_PRED_HIGH_ON 0x1028
+#define EV_E3_REG_HIGH_ALARM_ON 0x1029
+#define EV_E3_REG_LOW_REPEAT_DAY 0x1032
+#define EV_E3_REG_HIGH_REPEAT_DAY 0x1033
+#define EV_E3_REG_LOW_TARGET 0x1102
+#define EV_E3_REG_HIGH_TARGET 0x1104
+#define EV_E3_REG_LOW_ALARM 0x110a
+#define EV_E3_REG_HIGH_ALARM 0x110c
+#define EV_E3_REG_LOW_REPEAT_NIGHT 0x110e
+#define EV_E3_REG_HIGH_REPEAT_NIGHT 0x110f
 
 /* Packet types (first byte) */
 #define EV_CMD_OPERATION 0x01
@@ -119,17 +191,20 @@ typedef struct {
 
 typedef struct {
     uint8_t version;
-    char serial[EV_SERIAL_LEN + 1];
+    uint8_t model; /* ev_model_t */
+    char serial[EV_SERIAL_LEN + 1]; /* E3: digits only (EversenseKit reads it as a number) */
     uint8_t addr[6];
     uint8_t sensor_id[EV_SENSOR_ID_LEN];
     int64_t activated;
     int64_t inserted;
     int64_t clock_offset; /* transmitter clock = now + clock_offset */
+    int32_t tz_offset;    /* E3: the zone the app last set, seconds east of UTC */
     uint8_t battery;      /* percent */
     uint8_t signal;       /* percent */
     uint8_t alarm;        /* the one active alarm (EversenseKit's Alarm code), EV_NO_ALARM none */
     char app_version[17];
     bool dnd;
+    bool vibrate; /* E3 */
     uint16_t ble_disconnect; /* seconds */
     uint16_t low_target, high_target;
     bool rate_fall_on, rate_rise_on;
@@ -196,9 +271,9 @@ typedef struct {
     uint8_t last_cmd[2];
 } ev_t;
 
-/* serial NULL: a made-up one ("SIM" + 4 digits). */
-void ev_state_fresh(ev_state_t *st, const char *serial, int64_t now);
-bool ev_valid_serial(const char *serial);
+/* serial NULL: a made-up one ("SIM" + 4 digits; E3: "9" + 6 digits). */
+void ev_state_fresh(ev_state_t *st, ev_model_t model, const char *serial, int64_t now);
+bool ev_valid_serial(ev_model_t model, const char *serial);
 /* "D" + the serial, as the transmitter name it reports. */
 void ev_name(const ev_state_t *st, char out[16]);
 
@@ -213,7 +288,7 @@ void ev_on_mtu(ev_t *e, uint16_t mtu);
 void ev_on_subscribe(ev_t *e, bool on);
 void ev_on_write(ev_t *e, const uint8_t *p, size_t n);
 
-void ev_new_sensor(ev_t *e, const char *serial);
+void ev_new_sensor(ev_t *e, ev_model_t model, const char *serial);
 void ev_set_on(ev_t *e, bool on);
 void ev_set_signal_loss(ev_t *e, bool on);
 void ev_set_battery(ev_t *e, uint8_t percent);
@@ -230,6 +305,13 @@ int64_t ev_get_time(const uint8_t in[8]);
 /* The framing of an outgoing message: chunk i (0-based) of it into out. */
 uint8_t ev_chunk_count(size_t len, uint16_t mtu);
 size_t ev_chunk(const uint8_t *msg, size_t len, uint16_t mtu, uint8_t i, uint8_t *out);
-/* The answer to one plaintext request message. */
+/* The answer to one plaintext request message (365). */
 size_t ev_answer(ev_t *e, const uint8_t *req, size_t n, uint8_t *out, size_t cap);
+/* The answer to one E3 request, CRC included. */
+size_t ev_e3_answer(ev_t *e, const uint8_t *req, size_t n, uint8_t *out, size_t cap);
+/* CRC-16/CCITT-FALSE (0x1021, init 0xFFFF), appended little-endian on the E3. */
+uint16_t ev_crc16(const uint8_t *p, size_t n);
+/* The E3's packed date (2 bytes) and time (2 bytes) of a Unix time, and back. */
+void ev_e3_put_datetime(uint8_t out[4], int64_t unix_s);
+int64_t ev_e3_get_datetime(const uint8_t in[4]);
 int64_t ev_transmitter_time(const ev_state_t *st, int64_t now);

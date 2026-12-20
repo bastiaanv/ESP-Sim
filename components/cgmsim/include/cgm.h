@@ -22,7 +22,13 @@ typedef enum {
     CGM_G7 = 7,
     CGM_AIR = 10, /* an i-SENS CareSens Air: the readings come from here, the protocol from air.c */
     CGM_E365 = 11, /* an Eversense 365: the readings come from here, the protocol from eversense.c */
+    CGM_E3 = 12,   /* an Eversense E3: as the 365 */
 } cgm_kind_t;
+
+static inline bool cgm_is_eversense(int kind)
+{
+    return kind == CGM_E365 || kind == CGM_E3;
+}
 
 /* The sensor's GATT characteristics (service F8083532-849E-531C-C594-30F1F86A4EA5). */
 typedef enum {
@@ -174,7 +180,7 @@ typedef struct {
     /* The simulated pump's cumulative delivery, hundredths of a unit, or -1
      * when there is no pump to read. NULL: none. */
     int64_t (*pump_insulin)(void *ctx);
-    /* CGM_AIR, CGM_E365: each new reading, for the record store (air.c, eversense.c). NULL: none. */
+    /* CGM_AIR, CGM_E365, CGM_E3: each new reading, for the record store (air.c, eversense.c). NULL: none. */
     void (*on_reading)(void *ctx, const cgm_reading_t *r);
 } cgm_io_t;
 
@@ -208,10 +214,10 @@ typedef struct {
 } cgm_t;
 
 /* A fresh G6 transmitter (id NULL: a random one) or G7 sensor, started now.
- * CGM_AIR: id is the serial's last 4 characters (air.c keeps the serial). CGM_E365: the serial. */
+ * CGM_AIR: id is the serial's last 4 characters (air.c keeps the serial). CGM_E365, CGM_E3: the serial. */
 void cgm_state_fresh(cgm_state_t *st, cgm_kind_t kind, const char *id, int64_t now);
 /* The name it advertises: "Dexcom" + the id's last 2 (G6), "DXCM" + 2 (G7),
- * "CSAir " + 4 (CareSens Air), "D" + the serial (Eversense 365). */
+ * "CSAir " + 4 (CareSens Air), "D" + the serial (Eversense 365, E3). */
 void cgm_name(const cgm_state_t *st, char out[16]);
 bool cgm_valid_g6_id(const char *id);
 

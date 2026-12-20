@@ -109,6 +109,13 @@ static const ble_uuid128_t ev_chr_uuid[EV_CHR_COUNT] = {
     [EV_CHR_REQUEST] = EV_UUID(0x0002),
     [EV_CHR_RESPONSE] = EV_UUID(0x0003),
 };
+/* Eversense E3, in the same service: 6eb0f021-a7ba-7e7d-66c9-6d813f01d273, 6eb0f024-bd60-7aaa-25a7-0029573f4f23. */
+static const ble_uuid128_t e3_chr_uuid[EV_CHR_COUNT] = {
+    [EV_CHR_REQUEST] = BLE_UUID128_INIT(0x73, 0xd2, 0x01, 0x3f, 0x81, 0x6d, 0xc9, 0x66, 0x7d, 0x7e, 0xba, 0xa7, 0x21,
+                                        0xf0, 0xb0, 0x6e),
+    [EV_CHR_RESPONSE] = BLE_UUID128_INIT(0x23, 0x4f, 0x3f, 0x57, 0x29, 0x00, 0xa7, 0x25, 0xaa, 0x7a, 0x60, 0xbd, 0x24,
+                                         0xf0, 0xb0, 0x6e),
+};
 
 static const ble_uuid16_t gap_svc_uuid = BLE_UUID16_INIT(0x1800);
 static const ble_uuid16_t gap_name_uuid = BLE_UUID16_INIT(0x2a00);
@@ -125,6 +132,14 @@ static uint16_t cmd_handle, data_handle, o5_data_handle;
 static uint16_t dex_handle[CGM_CHR_COUNT];
 static uint16_t air_handle[AIR_CHR_COUNT];
 static uint16_t ev_handle[EV_CHR_COUNT];
+static uint16_t e3_handle[EV_CHR_COUNT];
+/* EversenseKit takes any transmitter with the E3's characteristics for an E3, so
+ * only one of the two services is visible at a time. */
+static volatile bool ev_e3;
+static uint16_t ev_svc_handle[2]; /* by ev_model_t */
+static struct ble_npl_event ev_vis_event;
+static void ev_apply_visibility(struct ble_npl_event *switched);
+static void gatts_register(struct ble_gatt_register_ctxt *ctxt, void *arg);
 static uint16_t medtrum_read_handle, medtrum_write_handle;
 static volatile uint16_t pod_conn = BLE_HS_CONN_HANDLE_NONE;
 /* The CGM's links: a Dexcom uses slot 0 only, an Air one or two. */
@@ -141,7 +156,7 @@ static bool adv_has_id, adv_has_pdm_id;
 static uint8_t adv_id[4], adv_pdm_id[4], adv_fault, adv_alerts;
 static bool cgm_adv_on;
 static bool cgm_adv_air; /* advertise as a CareSens Air, not a Dexcom */
-static bool cgm_adv_ev;  /* advertise as an Eversense 365 */
+static bool cgm_adv_ev;  /* advertise as an Eversense (365 or E3, ev_e3) */
 static char cgm_adv_name[16];
 static uint8_t cgm_adv_addr[6];
 static bool medtrum_adv_on;
@@ -275,7 +290,7 @@ static int air_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gat
     return air_app_on_write(slot, chr, buf, len) == AIR_WRITE_AUTH ? BLE_ATT_ERR_INSUFFICIENT_AUTHEN : 0;
 }
 
-/* ---- the Eversense 365's characteristics -------------------------------------- */
+/* ---- the Eversense's characteristics -------------------------------------- */
 
 static int ev_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -285,7 +300,8 @@ static int ev_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt
     static uint8_t buf[EV_MTU_MAX]; /* the host task's callbacks run one at a time */
     uint16_t len = 0;
     int rc = flat(ctxt->om, buf, sizeof buf, &len);
-    if (rc == 0 && cgm_app_is_ev() && conn_handle == cgm_conn) {
+    uint16_t want = ev_e3 ? e3_handle[EV_CHR_REQUEST] : ev_handle[EV_CHR_REQUEST];
+    if (rc == 0 && attr_handle == want && cgm_app_is_ev() && conn_handle == cgm_conn) {
         ev_app_on_write(buf, len);
     }
     return rc;
@@ -559,6 +575,18 @@ static const struct ble_gatt_svc_def ev_services[] = {
                 {0},
             },
     },
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &ev_svc_uuid.u,
+        .characteristics =
+            (struct ble_gatt_chr_def[]){
+                {.uuid = &e3_chr_uuid[EV_CHR_REQUEST].u, .access_cb = ev_access,
+                 .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP, .val_handle = &e3_handle[EV_CHR_REQUEST]},
+                {.uuid = &e3_chr_uuid[EV_CHR_RESPONSE].u, .access_cb = ev_access, .flags = BLE_GATT_CHR_F_NOTIFY,
+                 .val_handle = &e3_handle[EV_CHR_RESPONSE]},
+                {0},
+            },
+    },
     {0},
 };
 
@@ -571,7 +599,7 @@ static int medtrum_gap_event(struct ble_gap_event *event, void *arg);
 static const char *set_name(uint8_t instance)
 {
     return instance == POD_INSTANCE ? (medtrum_mode ? "Medtrum base" : ypso_mode ? "YpsoPump" : "pod")
-                                    : (cgm_adv_air ? "CareSens Air" : cgm_adv_ev ? "Eversense 365" : "Dexcom");
+                                    : (cgm_adv_air ? "CareSens Air" : cgm_adv_ev ? (ev_e3 ? "Eversense E3" : "Eversense 365") : "Dexcom");
 }
 
 /* Every start and stop of a set is logged: which device, why. */
@@ -1375,7 +1403,8 @@ static int cgm_gap_event(struct ble_gap_event *event, void *arg)
             break;
         }
         if (cgm_app_is_ev()) {
-            if (event->subscribe.attr_handle == ev_handle[EV_CHR_RESPONSE] && cgm_slot(event->subscribe.conn_handle) == 0) {
+            uint16_t resp = ev_e3 ? e3_handle[EV_CHR_RESPONSE] : ev_handle[EV_CHR_RESPONSE];
+            if (event->subscribe.attr_handle == resp && cgm_slot(event->subscribe.conn_handle) == 0) {
                 ev_app_on_subscribe(event->subscribe.cur_notify || event->subscribe.cur_indicate);
             }
             break;
@@ -1391,7 +1420,7 @@ static int cgm_gap_event(struct ble_gap_event *event, void *arg)
         if (air) {
             air_gap_event(event);
         } else if (event->type == BLE_GAP_EVENT_MTU && cgm_app_is_ev() && cgm_slot(event->mtu.conn_handle) == 0) {
-            ESP_LOGI(TAG, "Eversense 365 link: MTU %u", event->mtu.value);
+            ESP_LOGI(TAG, "Eversense link: MTU %u", event->mtu.value);
             ev_app_on_mtu(event->mtu.value);
         }
         break;
@@ -1567,7 +1596,7 @@ void ble_diag_line(void)
              pod_conn != BLE_HS_CONN_HANDLE_NONE || medtrum_conn != BLE_HS_CONN_HANDLE_NONE ? "up" : "none",
              cgm_conns[0] != BLE_HS_CONN_HANDLE_NONE ? "up" : "-", cgm_conns[1] != BLE_HS_CONN_HANDLE_NONE ? "up" : "-",
              host_links, ble_gap_ext_adv_active(POD_INSTANCE) ? "on" : "off",
-             ble_gap_ext_adv_active(CGM_INSTANCE) ? "on" : "off", cgm_adv_air ? " (Air)" : cgm_adv_ev ? " (365)" : "");
+             ble_gap_ext_adv_active(CGM_INSTANCE) ? "on" : "off", cgm_adv_air ? " (Air)" : cgm_adv_ev ? (ev_e3 ? " (E3)" : " (365)") : "");
     /* The least stack each busy task has had left since boot, in bytes: the
      * Air's and the YpsoPump's protocols run in the host task's callbacks. */
     static const char *const names[] = {"nimble_host", "cgm", "ypso", "pod", "clock"};
@@ -1603,6 +1632,7 @@ static void on_sync(void)
     ESP_LOGI(TAG, "Bluetooth address %02X:%02X:%02X:%02X:%02X:%02X", addr[5], addr[4], addr[3], addr[2],
              addr[1], addr[0]);
     synced = true;
+    ev_apply_visibility(NULL);
     if (medtrum_mode) {
         medtrum_advertise_now();
     } else {
@@ -1668,6 +1698,8 @@ void ble_start(uint8_t pump_mode, uint8_t fw, const char *ypso_name)
     }
     ESP_ERROR_CHECK(nimble_port_init());
     ble_hs_cfg.sync_cb = on_sync;
+    ble_hs_cfg.gatts_register_cb = gatts_register;
+    ble_npl_event_init(&ev_vis_event, ev_apply_visibility, NULL);
     ble_hs_cfg.reset_cb = on_reset;
     /* Bonding, keys kept in flash: LE legacy pairing. The YpsoPump's link
      * pairs by passkey, the CGM's Just Works (security_for); the pod never
@@ -1903,11 +1935,48 @@ void ble_air_forget(void *ctx, const air_peer_t *peer)
     ESP_LOGI(TAG, "CareSens Air: keys for ..%02X forgotten (%d)", peer->val[0], rc);
 }
 
-/* ---- the Eversense 365: the radio half of ev_io_t ---------------------------------- */
+/* ---- the Eversense 365 and E3: the radio half of ev_io_t ---------------------------------- */
+
+static void gatts_register(struct ble_gatt_register_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op == BLE_GATT_REGISTER_OP_SVC) {
+        for (int m = 0; m < 2; m++) {
+            if (ctxt->svc.svc_def == &ev_services[m]) {
+                ev_svc_handle[m] = ctxt->svc.handle;
+            }
+        }
+    }
+}
+
+/* On the host task: the attribute lists are the host's. From on_sync (NULL), before any link: no Service Changed. */
+static void ev_apply_visibility(struct ble_npl_event *switched)
+{
+    bool e3 = ev_e3;
+    if (!ev_svc_handle[EV_MODEL_365] || !ev_svc_handle[EV_MODEL_E3]) {
+        return;
+    }
+    ble_gatts_svc_set_visibility(ev_svc_handle[e3 ? EV_MODEL_365 : EV_MODEL_E3], 0);
+    ble_gatts_svc_set_visibility(ev_svc_handle[e3 ? EV_MODEL_E3 : EV_MODEL_365], 1);
+    if (switched) {
+        ble_svc_gatt_changed(ev_svc_handle[EV_MODEL_365], 0xffff);
+    }
+}
+
+void ble_ev_model(bool e3)
+{
+    if (e3 == ev_e3) {
+        return;
+    }
+    ev_e3 = e3;
+    ESP_LOGI(TAG, "Eversense: %s characteristics", e3 ? "E3" : "365");
+    if (synced) {
+        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &ev_vis_event);
+    }
+}
 
 void ble_ev_send(void *ctx, const uint8_t *p, size_t n)
 {
-    notify(cgm_conn, ev_handle[EV_CHR_RESPONSE], p, n);
+    notify(cgm_conn, ev_e3 ? e3_handle[EV_CHR_RESPONSE] : ev_handle[EV_CHR_RESPONSE], p, n);
 }
 
 void ble_ev_disconnect(void *ctx)

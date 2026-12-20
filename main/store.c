@@ -182,7 +182,7 @@ void store_save_ev(void *ctx, const ev_state_t *st)
         err = nvs_commit(nvs);
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "could not save the Eversense 365 state: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "could not save the Eversense state: %s", esp_err_to_name(err));
     }
 }
 

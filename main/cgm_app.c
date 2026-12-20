@@ -3,7 +3,7 @@
  * to the radio, the clock and flash, ticks it once a second, and takes the
  * control panel's commands. A CareSens Air (air.c) takes its readings from
  * the same glucose model and has its own radio half (ble_air_*), as does an
- * Eversense 365 (eversense.c, ble_ev_*).
+ * Eversense 365 or E3 (eversense.c, ble_ev_*).
  *
  * TEST EQUIPMENT ONLY: the readings are made up. Never let an app that
  * controls a real pump or pod read them.
@@ -95,7 +95,7 @@ static int64_t pump_insulin(void *ctx)
 static void on_reading(void *ctx, const cgm_reading_t *r)
 {
     uint16_t g = r->glucose ? r->glucose : cgm.st.glucose;
-    if (cgm.st.kind == CGM_E365) {
+    if (cgm_is_eversense(cgm.st.kind)) {
         ev_add_reading(&ev, g);
     } else {
         air_add_reading(&air, r->seq, g);
@@ -192,9 +192,11 @@ void cgm_app_start(void)
     air_set_signal_loss(&air, st.signal_loss);
     ev_state_t es;
     if (!store_load_ev(&es)) {
-        ev_state_fresh(&es, st.kind == CGM_E365 ? st.id : NULL, (int64_t)time(NULL));
+        ev_state_fresh(&es, st.kind == CGM_E3 ? EV_MODEL_E3 : EV_MODEL_365, cgm_is_eversense(st.kind) ? st.id : NULL,
+                       (int64_t)time(NULL));
     }
-    ev_init(&ev, &es, &ev_io, st.kind == CGM_E365);
+    ev_init(&ev, &es, &ev_io, cgm_is_eversense(st.kind));
+    ble_ev_model(es.model == EV_MODEL_E3);
     ev_set_signal_loss(&ev, st.signal_loss);
     if (st.kind != CGM_OFF) {
         char name[16];
@@ -203,6 +205,7 @@ void cgm_app_start(void)
                  st.kind == CGM_G6   ? "Dexcom G6"
                  : st.kind == CGM_G7 ? "Dexcom G7"
                  : st.kind == CGM_AIR ? "CareSens Air"
+                 : st.kind == CGM_E3  ? "Eversense E3"
                                       : "Eversense 365",
                  name);
     }
@@ -265,7 +268,7 @@ bool cgm_app_display_status(sim_status_t *s)
             }
             pin = air.st.pin;
             ended = air.st.ended;
-        } else if (kind == CGM_E365) {
+        } else if (cgm_is_eversense(kind)) {
             connected = ev.connected;
         }
     });
@@ -273,7 +276,7 @@ bool cgm_app_display_status(sim_status_t *s)
         return false;
     }
     snprintf(s->name, sizeof s->name, "%s",
-             kind == CGM_G6 ? "G6" : kind == CGM_G7 ? "G7" : kind == CGM_AIR ? "Air" : "365");
+             kind == CGM_G6 ? "G6" : kind == CGM_G7 ? "G7" : kind == CGM_AIR ? "Air" : kind == CGM_E3 ? "E3" : "365");
     s->connected = connected;
     /* The pairing code: a G6's transmitter ID (typed into the app), what
      * follows DXCM in a G7's name, or an Air's 6-digit PIN */
@@ -320,11 +323,11 @@ size_t cgm_app_status_json(char *out, size_t cap)
     size_t n;
     xSemaphoreTake(mu, portMAX_DELAY);
     n = cgm_status_json(&cgm, out, cap);
-    bool is_air = cgm.st.kind == CGM_AIR, is_ev = cgm.st.kind == CGM_E365;
+    bool is_air = cgm.st.kind == CGM_AIR, is_ev = cgm_is_eversense(cgm.st.kind);
     if (n && (is_air || is_ev) && n + 8 < cap) {
-        /* {...} becomes {..., "air": {...}} or {..., "ev365": {...}} */
+        /* {...} becomes {..., "air": {...}} or {..., "eversense": {...}} */
         n--;
-        int k = snprintf(out + n, cap - n, is_air ? ",\"air\":" : ",\"ev365\":");
+        int k = snprintf(out + n, cap - n, is_air ? ",\"air\":" : ",\"eversense\":");
         size_t m = k <= 0 ? 0
                    : is_air ? air_status_json(&air, out + n + k, cap - n - k - 1)
                             : ev_status_json(&ev, out + n + k, cap - n - k - 1);
@@ -395,11 +398,11 @@ size_t air_app_on_read(int slot, air_chr_t chr, uint8_t *out, size_t cap)
     return n;
 }
 
-/* ---- the Eversense 365's radio half ------------------------------------------------- */
+/* ---- the Eversense's radio half ------------------------------------------------- */
 
 bool cgm_app_is_ev(void)
 {
-    return cgm.st.kind == CGM_E365;
+    return cgm_is_eversense(cgm.st.kind);
 }
 
 void ev_app_on_connect(void)
@@ -573,7 +576,7 @@ static const char *air_command(const char *cmd, const char *body)
     return NULL;
 }
 
-/* The Eversense 365's panel commands ("ev..."). NULL, or what was wrong. */
+/* The Eversense's panel commands ("ev..."). NULL, or what was wrong. */
 static const char *ev_command(const char *cmd, const char *body)
 {
     long a;
@@ -598,9 +601,9 @@ static const char *ev_command(const char *cmd, const char *body)
     return NULL;
 }
 
-/* {"command": "cgmNew", "kind": 0|6|7|10|11, "id": "81AB7Q", "serial", "pin"},
+/* {"command": "cgmNew", "kind": 0|6|7|10|11|12, "id": "81AB7Q", "serial", "pin"},
  * "cgmGlucose" {glucose, trend}, "cgmState" {state}, "cgmSignalLoss" {on},
- * "cgmSkipWarmup", "cgmAnubis" {on}, "cgmBattery" {level 0-2}, "cgmForceAdvertise", "cgmStopAdvertise", "cgmForceReading", the Air's "air..." and the Eversense 365's "ev..." commands.
+ * "cgmSkipWarmup", "cgmAnubis" {on}, "cgmBattery" {level 0-2}, "cgmForceAdvertise", "cgmStopAdvertise", "cgmForceReading", the Air's "air..." and the Eversense's "ev..." commands.
  * Returns NULL, or what was wrong. */
 const char *cgm_app_command(const char *body)
 {
@@ -616,12 +619,12 @@ const char *cgm_app_command(const char *body)
         return ev_command(cmd, body);
     }
     if (strcmp(cmd, "cgmNew") == 0) {
-        if (!json_number(body, "kind", &a) || (a != CGM_OFF && a != CGM_G6 && a != CGM_G7 && a != CGM_AIR && a != CGM_E365)) {
-            return "kind is 0 (off), 6 (G6), 7 (G7), 10 (CareSens Air) or 11 (Eversense 365)";
+        if (!json_number(body, "kind", &a) || (a != CGM_OFF && a != CGM_G6 && a != CGM_G7 && a != CGM_AIR && !cgm_is_eversense((int)a))) {
+            return "kind is 0 (off), 6 (G6), 7 (G7), 10 (CareSens Air), 11 (Eversense 365) or 12 (Eversense E3)";
         }
         uint8_t old = cgm.st.kind;
         const char *old_name = old == CGM_G6 ? "G6" : old == CGM_G7 ? "G7" : old == CGM_AIR ? "CareSens Air"
-                               : old == CGM_E365 ? "Eversense 365" : "CGM (none)";
+                               : old == CGM_E365 ? "Eversense 365" : old == CGM_E3 ? "Eversense E3" : "CGM (none)";
         json_str(body, "id", id, sizeof id);
         if (a == CGM_G6 && id[0] && !cgm_valid_g6_id(id)) {
             return "a G6 transmitter id is 6 capital letters and digits";
@@ -663,18 +666,21 @@ const char *cgm_app_command(const char *body)
             ble_forget_half(true, old_name); /* a new sensor: the CGM's bonds go, the pump's stay */
             return NULL;
         }
-        if (a == CGM_E365) {
+        if (cgm_is_eversense((int)a)) {
+            ev_model_t model = a == CGM_E3 ? EV_MODEL_E3 : EV_MODEL_365;
             char serial[EV_SERIAL_LEN + 2] = "";
             json_str(body, "serial", serial, sizeof serial);
-            if (serial[0] && !ev_valid_serial(serial)) {
-                return "a serial is 4 to 7 capital letters and digits (blank: a made-up SIM one)";
+            if (serial[0] && !ev_valid_serial(model, serial)) {
+                return model == EV_MODEL_E3 ? "an E3 serial is 4 to 7 digits (blank: a made-up one)"
+                                            : "a serial is 4 to 7 capital letters and digits (blank: a made-up SIM one)";
             }
             LOCKED({
                 air_set_on(&air, false);
-                ev_new_sensor(&ev, serial[0] ? serial : NULL);
-                cgm_new_sensor(&cgm, CGM_E365, ev.st.serial); /* the readings; hangs up a Dexcom link */
+                ev_new_sensor(&ev, model, serial[0] ? serial : NULL);
+                cgm_new_sensor(&cgm, (cgm_kind_t)a, ev.st.serial); /* the readings; hangs up a Dexcom link */
                 ev_set_on(&ev, true);
             });
+            ble_ev_model(model == EV_MODEL_E3);
             ble_forget_half(true, old_name);
             return NULL;
         }

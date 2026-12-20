@@ -1,7 +1,8 @@
-/* Host tests for the simulated Eversense 365 (components/cgmsim/src/eversense.c).
+/* Host tests for the simulated Eversense 365 and E3 (components/cgmsim/src/eversense.c).
  *
- * The client side mirrors EversenseKit: EncodingOperations.encode/split for the writes,
- * PacketFraming.appendReceivedChunk for the notifications, and the packets' parse offsets.
+ * The client side mirrors EversenseKit: EncodingOperations.encode/split for the 365's writes,
+ * PacketFraming.appendReceivedChunk for the notifications, BasePacket.checkPacket and the
+ * packets' parse offsets.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <stdbool.h>
@@ -58,12 +59,12 @@ static const ev_io_t eio = {
 
 static ev_t ev;
 
-static void fresh(uint16_t mtu)
+static void fresh_model(ev_model_t model, uint16_t mtu)
 {
     memset(&ef, 0, sizeof ef);
     ef.now = 1767225600; /* 2026-01-01 */
     ev_state_t st;
-    ev_state_fresh(&st, "SIM0042", ef.now);
+    ev_state_fresh(&st, model, model == EV_MODEL_E3 ? "9000042" : "SIM0042", ef.now);
     ev_init(&ev, &st, &eio, true);
     disc_target = &ev;
     ev_tick(&ev);
@@ -71,6 +72,11 @@ static void fresh(uint16_t mtu)
     ef.advertising = false; /* a connection ends the radio's advertising set */
     ev_on_mtu(&ev, mtu);
     ev_on_subscribe(&ev, true);
+}
+
+static void fresh(uint16_t mtu)
+{
+    fresh_model(EV_MODEL_365, mtu);
 }
 
 /* EversenseKit's EncodingOperations.encode then split, with chunkSize = maximumWriteValueLength = mtu - 3. */
@@ -337,9 +343,13 @@ static void test_advertising(void)
     CHECK(ef.advertising);
     ev_add_reading(&ev, 99); /* a transmitter keeps logging while nothing is connected */
     CHECK(ev.st.n_rec == 1);
-    ev_new_sensor(&ev, NULL);
-    CHECK(ev.st.n_rec == 0 && strncmp(ev.st.serial, "SIM", 3) == 0 && ev_valid_serial(ev.st.serial));
-    CHECK(!ev_valid_serial("sim1") && !ev_valid_serial("ABCDEFGH") && ev_valid_serial("306366"));
+    ev_new_sensor(&ev, EV_MODEL_365, NULL);
+    CHECK(ev.st.n_rec == 0 && strncmp(ev.st.serial, "SIM", 3) == 0 && ev_valid_serial(EV_MODEL_365, ev.st.serial));
+    CHECK(!ev_valid_serial(EV_MODEL_365, "sim1") && !ev_valid_serial(EV_MODEL_365, "ABCDEFGH") &&
+          ev_valid_serial(EV_MODEL_365, "306366"));
+    ev_new_sensor(&ev, EV_MODEL_E3, NULL);
+    CHECK(ev.st.model == EV_MODEL_E3 && strlen(ev.st.serial) == 7 && ev_valid_serial(EV_MODEL_E3, ev.st.serial));
+    CHECK(!ev_valid_serial(EV_MODEL_E3, "SIM1234") && ev_valid_serial(EV_MODEL_E3, "306366"));
 
     char json[1024];
     CHECK(ev_status_json(&ev, json, sizeof json) > 0 && strstr(json, "\"keyExchange\":false"));
@@ -376,6 +386,261 @@ static void test_fed_by_glucose_model(void)
     CHECK(!g_adv);
     CHECK(cgm_current_state(&c.st, ef.now + 364 * 86400) == CGM_STATE_OK);
     CHECK(cgm_current_state(&c.st, ef.now + 366 * 86400) == CGM_STATE_G7_SESSION_ENDED);
+
+    cgm_state_fresh(&st, CGM_E3, "9000042", ef.now);
+    cgm_init(&c, &st, &gio);
+    cgm_name(&c.st, name);
+    CHECK(strcmp(name, "D9000042") == 0 && cgm_is_eversense(CGM_E3));
+    CHECK(cgm_current_state(&c.st, ef.now + 179 * 86400) == CGM_STATE_OK);
+    CHECK(cgm_current_state(&c.st, ef.now + 181 * 86400) == CGM_STATE_G7_SESSION_ENDED);
+}
+
+/* ---- the E3 ------------------------------------------------------------------- */
+
+/* BinaryOperations.generateChecksumCRC16, as EversenseKit writes it. */
+static uint16_t kit_crc(const uint8_t *p, size_t n)
+{
+    uint16_t crc = 65535;
+    for (size_t i = 0; i < n; i++) {
+        uint16_t b = p[i];
+        for (int k = 0; k < 8; k++) {
+            uint16_t x = (uint16_t)((crc >> 15) ^ (b >> 7));
+            crc = (uint16_t)(crc << 1);
+            if (x) {
+                crc ^= 4129;
+            }
+            b = (uint16_t)((b << 1) & 0xff);
+        }
+    }
+    return crc;
+}
+
+static size_t e3_req(uint8_t *out, const uint8_t *body, size_t n)
+{
+    memcpy(out, body, n);
+    uint16_t c = kit_crc(out, n);
+    out[n] = (uint8_t)c;
+    out[n + 1] = (uint8_t)(c >> 8);
+    return n + 2;
+}
+
+/* One write, one notification: checkPacket(doChecksum: true) on it, then what parseResponse gets
+ * (the type byte and the CRC dropped). Returns its length, or -1 for an error answer (0x80). */
+static int e3_ask(const uint8_t *body, size_t n, uint8_t want_type, uint8_t *data)
+{
+    uint8_t req[32];
+    size_t k = e3_req(req, body, n);
+    int before = ef.n_sent;
+    ev_on_write(&ev, req, k);
+    ev_service(&ev);
+    if (ef.n_sent != before + 1) {
+        return -2;
+    }
+    const uint8_t *p = ef.sent[before];
+    size_t pn = ef.sent_n[before];
+    if (pn >= 1 && p[0] == EV_E3_ERROR) {
+        if (data) {
+            memcpy(data, p, pn);
+        }
+        return -1;
+    }
+    if (pn < 3 || p[0] != want_type || kit_crc(p, pn - 2) != (uint16_t)(p[pn - 2] | p[pn - 1] << 8)) {
+        return -3;
+    }
+    memcpy(data, p + 1, pn - 3);
+    return (int)(pn - 3);
+}
+
+static int e3_reg(uint8_t cmd, uint16_t addr, const uint8_t *v, size_t vn, uint8_t *data)
+{
+    uint8_t b[8] = {cmd, (uint8_t)addr, (uint8_t)(addr >> 8), 0};
+    memcpy(b + 4, v, vn);
+    return e3_ask(b, 4 + vn, (uint8_t)(cmd | 0x80), data);
+}
+
+/* BinaryOperations.toDateComponents / toTimeComponents */
+static void kit_date(const uint8_t *p, int *y, int *mo, int *d, int *h, int *mi, int *s)
+{
+    *d = p[0] & 31;
+    *y = (p[1] >> 1) + 2000;
+    *mo = (p[0] >> 5) + (p[1] % 2 == 1 ? 8 : 0);
+    *h = p[3] >> 3;
+    *mi = ((p[3] & 7) << 3) | (p[2] >> 5);
+    *s = (p[2] & 31) * 2;
+}
+
+static void test_e3_dates_and_crc(void)
+{
+    /* CRC-16/CCITT-FALSE's check value */
+    CHECK(ev_crc16((const uint8_t *)"123456789", 9) == 0x29b1);
+    CHECK(kit_crc((const uint8_t *)"123456789", 9) == 0x29b1);
+    uint8_t ping[] = {0x01};
+    CHECK(ev_crc16(ping, 1) == kit_crc(ping, 1));
+
+    /* 2026-08-15 13:47:22 UTC: toDateArray / toTimeArray give 0f 35 eb 6d */
+    uint8_t dt[4];
+    ev_e3_put_datetime(dt, 1786801642);
+    CHECK(dt[0] == 0x0f && dt[1] == 0x35 && dt[2] == 0xeb && dt[3] == 0x6d);
+    CHECK(ev_e3_get_datetime(dt) == 1786801642);
+    int y, mo, d, h, mi, s;
+    kit_date(dt, &y, &mo, &d, &h, &mi, &s);
+    CHECK(y == 2026 && mo == 8 && d == 15 && h == 13 && mi == 47 && s == 22);
+    for (int64_t t = 946684800; t < 946684800 + 40LL * 365 * 86400; t += 86400 * 37 + 3601 * 5 + 2) {
+        ev_e3_put_datetime(dt, t);
+        CHECK(ev_e3_get_datetime(dt) == t - t % 2); /* seconds / 2 */
+    }
+}
+
+static void test_e3_sync(void)
+{
+    fresh_model(EV_MODEL_E3, 23);
+    uint8_t d[32];
+    char name[16];
+    ev_name(&ev.st, name);
+    CHECK(strcmp(name, "D9000042") == 0);
+
+    uint8_t bond[] = {EV_E3_SAVE_BONDING};
+    CHECK(e3_ask(bond, 1, 0xe9, d) == 0);
+    uint8_t ping[] = {EV_E3_PING};
+    CHECK(e3_ask(ping, 1, 0x81, d) >= 4 && g32(d) == 9000042);
+
+    /* GetCurrentDateTime: date, time, zone, sign */
+    uint8_t get_dt[] = {EV_E3_GET_DATETIME};
+    CHECK(e3_ask(get_dt, 1, 0x99, d) == 7);
+    CHECK(ev_e3_get_datetime(d) == ef.now);
+    /* SetCurrentDateTime from a phone at UTC-05:30, 90 s ahead of the board */
+    uint8_t set[8] = {EV_E3_SET_DATETIME};
+    ev_e3_put_datetime(set + 1, ef.now + 90);
+    set[5] = (uint8_t)((30 & 7) << 5);
+    set[6] = (uint8_t)(5 << 3 | 30 >> 3);
+    set[7] = 255;
+    CHECK(e3_ask(set, 8, 0x87, d) == 0);
+    CHECK(ev.st.clock_offset == 90 && ev.st.tz_offset == -(5 * 3600 + 30 * 60));
+    CHECK(e3_ask(get_dt, 1, 0x99, d) == 7);
+    CHECK(ev_e3_get_datetime(d) == ef.now + 90 && d[4] == set[5] && d[5] == set[6] && d[6] == 255);
+
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_MMA_FEATURES, NULL, 0, d) == 4);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_BATTERY, NULL, 0, d) == 4 && d[3] == 10); /* 95 % */
+    ev_set_battery(&ev, 30);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_BATTERY, NULL, 0, d) == 4 && d[3] == 3); /* 25 % */
+    CHECK(e3_reg(EV_E3_READ_4, EV_E3_REG_SENSOR_ID, NULL, 0, d) == 7 && memcmp(d + 3, ev.st.sensor_id, 4) == 0);
+    CHECK(e3_reg(EV_E3_READ_4, EV_E3_REG_SW_VERSION, NULL, 0, d) == 7 && memcmp(d + 3, "6.03", 4) == 0);
+    CHECK(e3_reg(EV_E3_READ_4, EV_E3_REG_SW_VERSION_EXT, NULL, 0, d) == 7);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_SIGNAL_RAW, NULL, 0, d) == 5 && g16(d + 3) == 800); /* "Good" */
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_ONE_CAL_PHASE, NULL, 0, d) == 4 && d[3] == EV_E3_ON);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_CAL_PHASE, NULL, 0, d) == 4 && d[3] == 2);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_CAL_READINESS, NULL, 0, d) == 4 && d[3] == 0);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_CALS_IN_PHASE, NULL, 0, d) == 5 && g16(d + 3) == 0);
+
+    /* The insertion date and time, from two registers */
+    uint8_t ins[4];
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_INSERTION_DATE, NULL, 0, d) == 5);
+    memcpy(ins, d + 3, 2);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_INSERTION_TIME, NULL, 0, d) == 5);
+    memcpy(ins + 2, d + 3, 2);
+    CHECK(ev_e3_get_datetime(ins) == ev.st.inserted + 90);
+
+    /* SetAppVersionPacket.parseAppVersion("8.0.1") */
+    uint8_t appv[] = {1, 0, 0, 8};
+    CHECK(e3_reg(EV_E3_WRITE_4, EV_E3_REG_APP_VERSION, appv, 4, d) == 3);
+    CHECK(strcmp(ev.st.app_version, "8.0.1") == 0);
+
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_VIBRATE, NULL, 0, d) == 4 && d[3] == EV_E3_ON);
+    uint8_t off = 0, on = EV_E3_ON;
+    CHECK(e3_reg(EV_E3_WRITE_1, EV_E3_REG_VIBRATE, &off, 1, d) == 3 && !ev.st.vibrate);
+    CHECK(e3_reg(EV_E3_WRITE_1, EV_E3_REG_RATE_FALL_ON, &on, 1, d) == 3 && ev.st.rate_fall_on);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_RATE_FALL_ON, NULL, 0, d) == 4 && d[3] == EV_E3_ON);
+    uint8_t thr = 30;
+    CHECK(e3_reg(EV_E3_WRITE_1, EV_E3_REG_RATE_RISE, &thr, 1, d) == 3 && ev.st.rate_rise == 30);
+    uint8_t low[2] = {60, 0};
+    CHECK(e3_reg(EV_E3_WRITE_2, EV_E3_REG_LOW_ALARM, low, 2, d) == 3 && ev.st.low_alarm == 60);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_LOW_ALARM, NULL, 0, d) == 5 && g16(d + 3) == 60);
+    uint8_t rep = 45;
+    CHECK(e3_reg(EV_E3_WRITE_1, EV_E3_REG_HIGH_REPEAT_NIGHT, &rep, 1, d) == 3 && ev.st.high_repeat == 45);
+    CHECK(e3_reg(EV_E3_READ_1, EV_E3_REG_HIGH_REPEAT_DAY, NULL, 0, d) == 4 && d[3] == 45);
+    uint8_t bled[2] = {0x2c, 0x01};
+    CHECK(e3_reg(EV_E3_WRITE_2, EV_E3_REG_BLE_DISCONNECT, bled, 2, d) == 3 && ev.st.ble_disconnect == 300);
+
+    /* A register EversenseKit never reads, a wrong width, and a bad CRC: errors, as EversenseE3.handleError reads them */
+    CHECK(e3_reg(EV_E3_READ_1, 0x0006, NULL, 0, d) == -1 && (d[2] | d[3] << 8) == EV_E3_ERR_INVALID_COMMAND);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_BATTERY, NULL, 0, d) == -1);
+    uint8_t bad[] = {EV_E3_PING, 0x00, 0x00};
+    int before = ef.n_sent;
+    ev_on_write(&ev, bad, sizeof bad);
+    ev_service(&ev);
+    CHECK(ef.n_sent == before + 1 && ef.sent[before][0] == EV_E3_ERROR &&
+          (ef.sent[before][2] | ef.sent[before][3] << 8) == EV_E3_ERR_INVALID_CRC);
+
+    uint8_t alerts[] = {EV_E3_ALERTS_STATUS};
+    CHECK(e3_ask(alerts, 1, 0x90, d) == 13);
+    for (int i = 0; i < 13; i++) {
+        CHECK(d[i] == 0);
+    }
+    uint8_t diag[] = {EV_E3_ENTER_DIAG};
+    CHECK(e3_ask(diag, 1, 0xf6, d) == 0);
+
+    /* SetBloodGlucosePointPacket: two timestamps, the glucose, 00 00 00 55 */
+    uint8_t cal[16] = {EV_E3_CALIBRATE};
+    ev_e3_put_datetime(cal + 1, ef.now - 60);
+    ev_e3_put_datetime(cal + 5, ef.now);
+    cal[9] = 112;
+    cal[13] = 0x55;
+    CHECK(e3_ask(cal, 14, 0xbc, d) == 0);
+    CHECK(ev.st.calibrations == 1 && ev.st.last_cal == 112 && ev.st.last_cal_t == ef.now - 60);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_CALS_IN_PHASE, NULL, 0, d) == 5 && g16(d + 3) == 1);
+    uint8_t lc[4];
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_LAST_CAL_DATE, NULL, 0, d) == 5);
+    memcpy(lc, d + 3, 2);
+    CHECK(e3_reg(EV_E3_READ_2, EV_E3_REG_LAST_CAL_TIME, NULL, 0, d) == 5);
+    memcpy(lc + 2, d + 3, 2);
+    CHECK(ev_e3_get_datetime(lc) == ef.now - 60);
+
+    char json[1024];
+    CHECK(ev_status_json(&ev, json, sizeof json) > 0 && strstr(json, "\"model\":\"E3\""));
+}
+
+static void test_e3_glucose(void)
+{
+    fresh_model(EV_MODEL_E3, 23);
+    uint8_t d[32];
+    uint8_t range[] = {EV_E3_GLUCOSE_RANGE};
+    CHECK(e3_ask(range, 1, 0x8e, d) == 6 && (d[3] | d[4] << 8 | d[5] << 16) == 0);
+    uint16_t g[] = {100, 104, 111, 125};
+    for (int i = 0; i < 4; i++) {
+        ef.now += 300;
+        ev_add_reading(&ev, g[i]);
+    }
+    /* GetCurrentGlucosePacket: date at 3, time at 5, glucose at 8, trend at 12 */
+    uint8_t cur[] = {EV_E3_CURRENT_GLUCOSE};
+    CHECK(e3_ask(cur, 1, 0x88, d) >= 13);
+    CHECK(g16(d + 8) == 125 && d[12] == EV_TREND_UP_FAST && ev_e3_get_datetime(d + 3) == ef.now);
+    /* GetLogRangePacket(.bloodGlucose): two 24-bit record numbers */
+    CHECK(e3_ask(range, 1, 0x8e, d) == 6);
+    uint32_t from = d[0] | d[1] << 8 | d[2] << 16, to = d[3] | d[4] << 8 | d[5] << 16;
+    CHECK(from == 1 && to == 4);
+    /* GetGlucoseLogPacket(index:): [0x70, index, index] */
+    for (uint32_t i = from; i <= to; i++) {
+        uint8_t q[7] = {EV_E3_GLUCOSE_LOG, (uint8_t)i, 0, 0, (uint8_t)i, 0, 0};
+        CHECK(e3_ask(q, 7, 0xf0, d) >= 9);
+        CHECK((uint32_t)(d[0] | d[1] << 8 | d[2] << 16) == i && g16(d + 7) == g[i - 1]);
+        CHECK(ev_e3_get_datetime(d + 3) == ev.st.rec[i - 1].t);
+    }
+    uint8_t q[7] = {EV_E3_GLUCOSE_LOG, 9, 0, 0, 9, 0, 0};
+    CHECK(e3_ask(q, 7, 0xf0, d) == -1);
+
+    /* No key exchange to wait for: the keepalive (0x50) goes out with each reading and once a minute */
+    ef.n_sent = 0;
+    ef.now += 300;
+    ev_add_reading(&ev, 130);
+    ev_service(&ev);
+    CHECK(ef.n_sent == 1 && ef.sent[0][0] == EV_E3_KEEPALIVE_ID && ef.sent_n[0] == 3);
+    ef.now += EV_KEEPALIVE_EVERY;
+    ev_tick(&ev);
+    ev_service(&ev);
+    CHECK(ef.n_sent == 2 && ef.sent[1][0] == EV_E3_KEEPALIVE_ID);
+    ev_set_alarm(&ev, 14);
+    ev_service(&ev);
+    CHECK(ef.n_sent == 2);
 }
 
 void test_eversense_all(void)
@@ -391,4 +656,7 @@ void test_eversense_all(void)
     test_pushes();
     test_advertising();
     test_fed_by_glucose_model();
+    test_e3_dates_and_crc();
+    test_e3_sync();
+    test_e3_glucose();
 }

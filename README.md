@@ -18,9 +18,9 @@ protocol — pairing, EAP-AKA sessions, encrypted pod commands — and serves th
 same control panel, from a board that needs no Pi, no Linux and no Go.
 
 It can also be an Omnipod 5 pod, and at the same time a Dexcom G6 or G7, a
-CareSens Air or an Eversense 365: see [Omnipod 5](#omnipod-5),
+CareSens Air or an Eversense 365 or E3: see [Omnipod 5](#omnipod-5),
 [Dexcom G6 and G7](#dexcom-g6-and-g7), [CareSens Air](#caresens-air) and
-[Eversense 365](#eversense-365) below.
+[Eversense 365 and E3](#eversense-365-and-e3) below.
 
 ## Hardware
 
@@ -335,7 +335,7 @@ is kept byte for byte: see the tests.
 
 | Path | What |
 |---|---|
-| `components/cgmsim/` | The simulated Dexcom G6 transmitter and G7 sensor, the simulated CareSens Air (`air.c`), the simulated Eversense 365 (`eversense.c`), and the virtual person (`person.c`), as portable C |
+| `components/cgmsim/` | The simulated Dexcom G6 transmitter and G7 sensor, the simulated CareSens Air (`air.c`), the simulated Eversense 365 and E3 (`eversense.c`), and the virtual person (`person.c`), as portable C |
 | `components/ypsosim/` | The simulated YpsoPump, as portable C |
 | `components/portalsim/` | The captive-portal request decision, as portable C |
 | `components/dashpod/` | The pod, as portable C: crypto (AES-CCM, CMAC, X25519, Milenage; AES, SHA-256 and P-256 from mbedTLS), messages, link layer, pairing (DASH and Omnipod 5), EAP-AKA, commands, responses, state machine |
@@ -366,7 +366,7 @@ ESP-IDF, so they build with plain `cc`.
 
 | Lane | Command | Covers |
 |---|---|---|
-| Core, CGM, YpsoPump (default) | `make -C test/host` | The pod core, the CGM (G6, G7, CareSens Air, Eversense 365) and YpsoPump state machines |
+| Core, CGM, YpsoPump (default) | `make -C test/host` | The pod core, the CGM (G6, G7, CareSens Air, Eversense 365 and E3) and YpsoPump state machines |
 | Medtrum | `make -C test/host medtrum` | The Medtrum patch, its record log, delivery draw and serial helpers |
 | Captive portal | `make -C test/host portal` | The portal decision matrix: Apple/Android/Windows probes, `/fwlink`, root and cookie, `/setup`, methods, NULL inputs |
 | Bonds | `make -C test/host bonds` | Which bonds a pump or CGM swap forgets: one half only, each device once, the mark taken off |
@@ -623,16 +623,16 @@ made-up key, the frames' layouts, the sensor info's chunking and CRC, the
 12-hour store and backfill, gaps, the bond-slot and device-change rules, one
 connection at a time, the guard, and the Air fed by the glucose model.
 
-## Eversense 365
+## Eversense 365 and E3
 
-> **Use a test phone.** The 365's readings are made up from the panel's
+> **Use a test phone.** The Eversense's readings are made up from the panel's
 > glucose (or the virtual person). A phone whose app reads them and also
 > controls a real pump or pod would dose real insulin from them. Test
 > equipment only; not medical advice.
 
 "Eversense" is a trademark of Senseonics, Inc. This simulator is an
 independent tool, not made, checked or endorsed by Senseonics. It exists to
-test an Eversense 365 driver (EversenseKit) over a real radio.
+test an Eversense driver (EversenseKit) over a real radio.
 
 In the *CGM* card, choose **Eversense 365**. The board advertises the
 transmitter's service (`c3230001-9308-47ae-ac12-3d030892a211`) and the name
@@ -683,17 +683,61 @@ bytes after the log answer's id (the sim puts the record count there), which
 of a glucose record's bytes after the trend matter, and whether a real
 transmitter answers reads before the session.
 
-Its JSON API is the CGM's (`GET /cgm/status`, `POST /cgm/command`):
-`{"command": "cgmNew", "kind": 11, "serial": ""}`,
-`{"command": "evBattery", "percent": 95}`, `{"command": "evSignal", "percent": 80}` and
-`{"command": "evAlarm", "code": 14}` (`-1` clears; the codes are EversenseKit's
-`Alarm`). The status carries an `ev365` object.
+### The E3
 
-The host tests (`test/host/test_eversense.c`) play EversenseKit's side: its
-write framing at MTU 23, 185 and 247, its notification reassembly, and its
-parse offsets for every answer, the auth steps, the clock, calibration and
-settings writes, the glucose log and its 21-record answer, pushes, signal loss
-and advertising.
+Choose **Eversense E3** instead. It shares the 365's code
+(`components/cgmsim/src/eversense.c`) and its advertising (the same service,
+`D` plus the serial), with what EversenseKit's E3 path
+(`Packets/TransmitterE3.swift`, `Packets/EversenseE3/`) expects:
+
+- **GATT:** the same service `c3230001-…`, but with the E3's
+  characteristics: requests on `6eb0f021-a7ba-7e7d-66c9-6d813f01d273`,
+  answers notified on `6eb0f024-bd60-7aaa-25a7-0029573f4f23`. EversenseKit
+  looks for these first and takes any transmitter that has them for an E3, so
+  the board shows one model's characteristics at a time: choosing the other
+  model swaps them (and tells a bonded phone that the services changed).
+- **Packets:** no encryption and no chunking: one request a write, one answer
+  a notification. Each ends in a CRC-16 (CCITT-FALSE, little-endian); a bad
+  one is answered with error `80` (code 4). An answer's first byte is the
+  command's with the top bit set.
+- **Serial:** 4 to 7 digits (EversenseKit reads the ping's four bytes as a
+  number); made up as `9` and 6 digits unless you type one. Sessions end
+  after 180 days.
+- **Dates:** UTC date and time fields, packed in two bytes each
+  (`BinaryOperations.swift`: seconds in steps of 2). Setting the clock keeps
+  the app's time and its time zone, which reading the clock returns.
+- **Answered:** save bonding, ping, read and set date and time, current
+  glucose (with its trend), the glucose log range and records one at a time,
+  alerts and status (no flags set), a fingerstick calibration, diagnostic mode
+  on and off, and the flash registers EversenseKit reads and writes (battery
+  as the E3's 12 levels, raw signal strength, sensor ID, versions, insertion,
+  calibration phase and times, and every alarm and alert setting, shared with
+  the 365's). Anything else is error `80` (code 3).
+- **Pushes:** a keep-alive (`50`) with each new reading and every minute,
+  which EversenseKit takes as the cue to read glucose. The alarm control is
+  hidden: an E3 alarm is a status flag, not simulated.
+
+UNVERIFIED, from EversenseKit's parsers only: the bytes of an answer that
+EversenseKit does not read (the sim sends zeros, or nothing), the
+keep-alive's contents after its id, the firmware version (`6.03`), and the
+glucose log answering only the first record of a range.
+
+Its JSON API is the CGM's (`GET /cgm/status`, `POST /cgm/command`):
+`{"command": "cgmNew", "kind": 11, "serial": ""}` (365) or `"kind": 12` (E3),
+`{"command": "evBattery", "percent": 95}`, `{"command": "evSignal", "percent": 80}` and
+`{"command": "evAlarm", "code": 14}` (365 only; `-1` clears; the codes are
+EversenseKit's `Alarm`). The status carries an `eversense` object, with
+`model` `365` or `E3`.
+
+The host tests (`test/host/test_eversense.c`) play EversenseKit's side. For
+the 365: its write framing at MTU 23, 185 and 247, its notification
+reassembly, and its parse offsets for every answer, the auth steps, the clock,
+calibration and settings writes, the glucose log and its 21-record answer,
+pushes, signal loss and advertising. For the E3: its CRC (as
+`generateChecksumCRC16` computes it) and checksum check on every answer, the
+packed dates, a full sync's reads and writes, the clock and zone, a
+calibration, current glucose, the log range and records, errors and the
+keep-alive.
 
 ## YpsoPump
 

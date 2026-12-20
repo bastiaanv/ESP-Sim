@@ -42,6 +42,7 @@ void ble_air_advertise(void *ctx, bool on, const char *name, const uint8_t addr[
 void ble_air_forget(void *ctx, const air_peer_t *peer);
 bool ble_air_adv_active(void *ctx); /* the CGM's advertising set is on air */
 /* The ev_io_t radio half: the Eversense 365 on the CGM's advertising set, one link. */
+void ble_ev_model(bool e3);
 void ble_ev_send(void *ctx, const uint8_t *p, size_t n);
 void ble_ev_disconnect(void *ctx);
 void ble_ev_advertise(void *ctx, bool on, const char *name, const uint8_t addr[6]);

@@ -16,7 +16,7 @@
 
 /* One running simulator, as the screen shows it. */
 typedef struct {
-    char name[12];  /* short: "DASH", "O5", "Ypso", "Medtrum", "G6", "G7", "Air", "365" */
+    char name[12];  /* short: "DASH", "O5", "Ypso", "Medtrum", "G6", "G7", "Air", "365", "E3" */
     bool connected; /* a phone is connected to it */
     char state[24]; /* a few words: "unpaired", "120.50U left", "142 mg/dL" */
     char code[8];   /* a pairing code to show while it waits for a phone, "" none:
