@@ -59,6 +59,16 @@ static const ev_io_t eio = {
 
 static ev_t ev;
 
+static char dbg[4][64];
+static int n_dbg;
+
+static void e_debug(void *ctx, const char *msg)
+{
+    if (n_dbg < 4) {
+        snprintf(dbg[n_dbg++], sizeof dbg[0], "%s", msg);
+    }
+}
+
 static void fresh_model(ev_model_t model, uint16_t mtu)
 {
     memset(&ef, 0, sizeof ef);
@@ -643,6 +653,34 @@ static void test_e3_glucose(void)
     CHECK(ef.n_sent == 2);
 }
 
+static void test_debug_lines(void)
+{
+    fresh_model(EV_MODEL_E3, 23);
+    ev_io_t io = eio;
+    io.debug = e_debug;
+    ev.io = &io;
+    n_dbg = 0;
+    uint8_t ping[3] = {EV_E3_PING};
+    uint16_t crc = ev_crc16(ping, 1);
+    ping[1] = (uint8_t)crc;
+    ping[2] = (uint8_t)(crc >> 8);
+    ev_on_write(&ev, ping, 3);
+    ev_service(&ev);
+    CHECK(n_dbg == 2);
+    char want[64];
+    snprintf(want, sizeof want, "rx 01 %02x %02x (3 bytes)", ping[1], ping[2]);
+    CHECK(strcmp(dbg[0], want) == 0);
+    CHECK(strncmp(dbg[1], "tx 81 ", 6) == 0);
+
+    fresh(23);
+    ev.io = &io;
+    n_dbg = 0;
+    uint8_t first[12] = {1, 2, 1, 9, 9, 9, 9, 9, 9, 9, 9, 9};
+    ev_on_write(&ev, first, sizeof first);
+    CHECK(n_dbg == 1 && strcmp(dbg[0], "rx 01 02 01 09 09 09 09 09 ... (12 bytes)") == 0);
+    ev.io = &eio;
+}
+
 void test_eversense_all(void)
 {
     test_time_and_framing();
@@ -659,4 +697,5 @@ void test_eversense_all(void)
     test_e3_dates_and_crc();
     test_e3_sync();
     test_e3_glucose();
+    test_debug_lines();
 }

@@ -109,6 +109,7 @@ static const ev_io_t ev_io = {
     .now = now_s,
     .save = store_save_ev,
     .log = log_line,
+    .debug = debug_line,
 };
 
 static const air_io_t air_io = {

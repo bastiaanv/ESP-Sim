@@ -95,6 +95,26 @@ static void logf_(ev_t *e, const char *fmt, ...)
     e->io->log(e->io->ctx, buf);
 }
 
+static void logd_bytes(ev_t *e, const char *dir, const uint8_t *p, size_t n)
+{
+    if (!e->io->debug) {
+        return;
+    }
+    char buf[64];
+    int k = snprintf(buf, sizeof buf, "%s", dir);
+    for (size_t i = 0; i < n && i < 8; i++) {
+        k += snprintf(buf + k, sizeof buf - (size_t)k, " %02x", p[i]);
+    }
+    snprintf(buf + k, sizeof buf - (size_t)k, "%s (%u bytes)", n > 8 ? " ..." : "", (unsigned)n);
+    e->io->debug(e->io->ctx, buf);
+}
+
+static void send_(ev_t *e, const uint8_t *p, size_t n)
+{
+    logd_bytes(e, "tx", p, n);
+    e->io->send(e->io->ctx, p, n);
+}
+
 static int64_t now_of(const ev_t *e)
 {
     return e->io->now(e->io->ctx);
@@ -354,6 +374,7 @@ void ev_on_write(ev_t *e, const uint8_t *p, size_t n)
     if (!e->on || !e->connected || n == 0) {
         return;
     }
+    logd_bytes(e, "rx", p, n);
     if (e->st.model == EV_MODEL_E3) {
         e3_on_write(e, p, n);
         return;
@@ -1190,16 +1211,16 @@ void ev_service(ev_t *e)
             /* One notification a message: EversenseKit takes each E3 notification as a whole answer. */
             if (push) {
                 e->px_chunk = e->px_total;
-                e->io->send(e->io->ctx, e->px, e->px_len);
+                send_(e, e->px, e->px_len);
             } else {
                 e->tx_chunk = e->tx_total;
-                e->io->send(e->io->ctx, e->tx, e->tx_len);
+                send_(e, e->tx, e->tx_len);
             }
             continue;
         }
         size_t k = push ? ev_chunk(e->px, e->px_len, mtu, e->px_chunk++, chunk)
                         : ev_chunk(e->tx, e->tx_len, mtu, e->tx_chunk++, chunk);
-        e->io->send(e->io->ctx, chunk, k);
+        send_(e, chunk, k);
     }
     if (!tx_busy(e)) {
         e->tx_len = 0;

@@ -230,6 +230,7 @@ typedef struct {
     int64_t (*now)(void *ctx);
     void (*save)(void *ctx, const ev_state_t *st);
     void (*log)(void *ctx, const char *msg);
+    void (*debug)(void *ctx, const char *msg); /* each write and notification; NULL: not logged */
 } ev_io_t;
 
 typedef enum {
