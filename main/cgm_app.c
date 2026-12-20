@@ -191,7 +191,7 @@ void cgm_app_start(void)
         memset(key, 0, sizeof key);
     }
     air_set_signal_loss(&air, st.signal_loss);
-    ev_state_t es;
+    static ev_state_t es; /* 1.8 KB: too much for the main task's stack */
     if (!store_load_ev(&es)) {
         ev_state_fresh(&es, st.kind == CGM_E3 ? EV_MODEL_E3 : EV_MODEL_365, cgm_is_eversense(st.kind) ? st.id : NULL,
                        (int64_t)time(NULL));
