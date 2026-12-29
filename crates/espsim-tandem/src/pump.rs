@@ -2,6 +2,10 @@
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use alloc::alloc::{alloc_zeroed, handle_alloc_error, Layout};
+use alloc::boxed::Box;
+use core::ptr;
+
 use crate::frame::{
     td_body_build, td_chunk_for_mtu, td_fragment, td_fragment_count, td_signature_ok, Reassembly,
     TdMessage, TdReassembly, TD_BODY_MAX, TD_FRAGMENTS_MAX, TD_FRAGMENT_MAX, TD_TRAILER,
@@ -84,6 +88,33 @@ impl TandemPump {
             history_capacity: 0,
             history_kept: 0,
         };
+        p.delivery_init(io);
+        p
+    }
+
+    /// Allocate and initialize a [`TandemPump`] directly on the heap so
+    /// embedded callers do not stage `TandemPump` / `TandemState` on the stack.
+    #[inline(never)]
+    pub fn new_boxed(st: &TandemState, io: &mut dyn TandemIo) -> Box<Self> {
+        let now = io.now_ms();
+        let layout = Layout::new::<Self>();
+        let raw = unsafe { alloc_zeroed(layout) as *mut Self };
+        if raw.is_null() {
+            handle_alloc_error(layout);
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(st as *const TandemState, ptr::addr_of_mut!((*raw).st), 1);
+            ptr::write(ptr::addr_of_mut!((*raw).started_ms), now);
+            ptr::write(ptr::addr_of_mut!((*raw).att_mtu), 23);
+            ptr::write(ptr::addr_of_mut!((*raw).jpake_step), TdJpakeStep::Idle);
+            ptr::write(ptr::addr_of_mut!((*raw).jpake), None);
+            ptr::write(ptr::addr_of_mut!((*raw).saved_ms), now);
+            ptr::write(ptr::addr_of_mut!((*raw).last_tick_ms), now);
+            ptr::write(ptr::addr_of_mut!((*raw).cycle), TdBasalCycle::default());
+            ptr::write(ptr::addr_of_mut!((*raw).cartridge), TdCartridge::default());
+            ptr::write(ptr::addr_of_mut!((*raw).history_ring), None);
+        }
+        let mut p = unsafe { Box::from_raw(raw) };
         p.delivery_init(io);
         p
     }

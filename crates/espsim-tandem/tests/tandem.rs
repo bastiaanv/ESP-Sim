@@ -1054,3 +1054,46 @@ fn panel_status_json() {
     let mut tiny = [0u8; 40];
     assert_eq!(h.pump.status_json(&h.io, &mut tiny), 0);
 }
+
+#[test]
+fn boxed_constructors_match_default_and_new() {
+    let d_stack = TandemState::default();
+    let d_heap = TandemState::default_boxed();
+    let bytes_of = |s: &TandemState| unsafe {
+        core::slice::from_raw_parts(
+            s as *const TandemState as *const u8,
+            core::mem::size_of::<TandemState>(),
+        )
+    };
+    assert_eq!(bytes_of(&d_heap), bytes_of(&d_stack));
+
+    let mut io1 = BoardIo::new();
+    let mut io2 = BoardIo::new();
+    let p_stack = TandemPump::new(d_stack, &mut io1);
+    let p_heap = TandemPump::new_boxed(&d_heap, &mut io2);
+    assert_eq!(p_heap.att_mtu, p_stack.att_mtu);
+    assert_eq!(p_heap.att_mtu, 23);
+    assert_eq!(p_heap.started_ms, p_stack.started_ms);
+    assert_eq!(p_heap.saved_ms, p_stack.saved_ms);
+    assert_eq!(p_heap.last_tick_ms, p_stack.last_tick_ms);
+    assert_eq!(p_heap.jpake_step, p_stack.jpake_step);
+    assert!(p_heap.jpake.is_none());
+    assert!(p_heap.history_ring.is_none());
+    assert_eq!(p_heap.cycle.daily_day, p_stack.cycle.daily_day);
+    assert_eq!(p_heap.cycle.daily_day, -1);
+    assert_eq!(p_heap.cycle.pcm, p_stack.cycle.pcm);
+    assert_eq!(p_heap.cycle.pcm, 1);
+    assert_eq!(p_heap.cycle.segment, p_stack.cycle.segment);
+    assert_eq!(p_heap.cycle.segment, -1);
+
+    let mut b1 = [0u8; 1024];
+    let mut b2 = [0u8; 1024];
+    let n1 = p_stack.status_json(&io1, &mut b1);
+    let n2 = p_heap.status_json(&io2, &mut b2);
+    assert_eq!(&b2[..n2], &b1[..n1]);
+
+    let fresh = TandemState::fresh_boxed(&mut io1);
+    assert!(fresh.is_valid());
+    assert_eq!(fresh.serial_str().len(), 8);
+    assert_eq!(fresh.pairing_code_str().len(), 6);
+}

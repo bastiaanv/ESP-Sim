@@ -72,16 +72,16 @@ mod inner {
     }
 
     #[inline(never)]
-    fn load_state() -> Option<TandemState> {
+    fn load_state() -> Option<Box<TandemState>> {
         let bytes = store::get_blob(STATE_KEY)?;
         if bytes.len() != std::mem::size_of::<TandemState>() {
             return None;
         }
-        let mut st = TandemState::default_state();
+        let mut st = TandemState::default_boxed();
         unsafe {
             std::ptr::copy_nonoverlapping(
                 bytes.as_ptr(),
-                &mut st as *mut TandemState as *mut u8,
+                &mut *st as *mut TandemState as *mut u8,
                 std::mem::size_of::<TandemState>(),
             );
         }
@@ -89,8 +89,8 @@ mod inner {
     }
 
     #[inline(never)]
-    fn build_pump(st: TandemState, io: &mut EspTandemIo) -> Box<TandemPump> {
-        let mut p = Box::new(TandemPump::new(st, io));
+    fn build_pump(st: &TandemState, io: &mut EspTandemIo) -> Box<TandemPump> {
+        let mut p = TandemPump::new_boxed(st, io);
         if ESPSIM_TANDEM_HISTORY >= TD_HISTORY_SAVED {
             p.set_history_ring(ESPSIM_TANDEM_HISTORY);
         }
@@ -101,12 +101,12 @@ mod inner {
     pub fn start() -> String {
         let mut io = EspTandemIo;
         let st = load_state().unwrap_or_else(|| {
-            let s = TandemState::fresh(&mut io);
+            let s = TandemState::fresh_boxed(&mut io);
             save_state(&s);
             log::info!("tandem: new Tandem pump");
             s
         });
-        let pump = build_pump(st, &mut io);
+        let pump = build_pump(&st, &mut io);
         let mut name_buf = [0u8; 24];
         let n = pump.st.advertised_name(&mut name_buf);
         let name = core::str::from_utf8(&name_buf[..n])
@@ -218,8 +218,8 @@ mod inner {
                         crate::ble::tandem_disconnect();
                         p.on_disconnect();
                     }
-                    let st = TandemState::fresh(&mut io);
-                    *p = build_pump(st, &mut io);
+                    let st = TandemState::fresh_boxed(&mut io);
+                    *p = build_pump(&st, &mut io);
                     save_state(&p.st);
                 }
                 readvertise = true;

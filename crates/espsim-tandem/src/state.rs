@@ -2,6 +2,8 @@
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use alloc::alloc::{alloc_zeroed, handle_alloc_error, Layout};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt::Write;
 use espsim_crypto::{hmac_sha256, EcJpake};
@@ -345,6 +347,84 @@ impl Default for TandemState {
 impl TandemState {
     pub fn default_state() -> Self {
         Self::default()
+    }
+
+    /// Initialize `self` in-place to match [`Self::default()`] without placing
+    /// a temporary `TandemState` on the stack.
+    #[inline(never)]
+    pub fn init_default(&mut self) {
+        unsafe {
+            core::ptr::write_bytes(self as *mut Self, 0, 1);
+        }
+        self.magic = TD_STATE_MAGIC;
+        self.version = TD_STATE_VERSION;
+        self.serial[..8].copy_from_slice(b"11223344");
+        self.pairing_code[..6].copy_from_slice(b"123456");
+        self.pairing_state = TdPairingState::PairStep1 as u8;
+        self.api_major = 3;
+        self.api_minor = 5;
+        self.profile_rate = 850;
+        self.reservoir = 200.0;
+        self.battery = 85;
+        self.cgm_sensor_type = 1;
+        self.weight = 70;
+        self.total_daily_insulin = 40;
+        self.max_bolus = 25000;
+        self.max_bolus_default = 10000;
+        self.max_basal = 5000;
+        self.max_basal_default = 3000;
+        self.quick_bolus_enabled = 1;
+        self.quick_bolus_units = 500;
+        self.quick_bolus_carbs = 2000;
+        self.profiles[0].id = 1;
+        self.profiles[0].name[..9].copy_from_slice(b"Profile 1");
+        self.profiles[0].insulin_duration = 300;
+        self.profiles[0].max_bolus = 25000;
+        self.profiles[0].carb_entry = true;
+        self.profiles[0].n_segments = 1;
+        self.profiles[0].segments[0] = TdIdpSegment {
+            start_minute: 0,
+            basal_rate: 850,
+            carb_ratio: 10000,
+            target_bg: 110,
+            isf: 50,
+        };
+        self.n_profiles = 1;
+        self.history_next = 1;
+    }
+
+    /// Initialize `self` in-place with a random serial and pairing code.
+    #[inline(never)]
+    pub fn init_fresh(&mut self, io: &mut dyn TandemIo) {
+        self.init_default();
+        let mut r = [0u8; 8];
+        io.random(&mut r);
+        let serial = 10_000_000u32
+            + ((u32::from(r[0]) << 16 | u32::from(r[1]) << 8 | u32::from(r[2])) % 90_000_000u32);
+        let code = (u32::from(r[3]) << 16 | u32::from(r[4]) << 8 | u32::from(r[5])) % 1_000_000u32;
+        write_decimal(&mut self.serial[..8], serial);
+        write_decimal(&mut self.pairing_code[..6], code);
+    }
+
+    /// Allocate and initialize a default [`TandemState`] directly on the heap.
+    #[inline(never)]
+    pub fn default_boxed() -> Box<Self> {
+        let layout = Layout::new::<Self>();
+        let raw = unsafe { alloc_zeroed(layout) as *mut Self };
+        if raw.is_null() {
+            handle_alloc_error(layout);
+        }
+        let mut st = unsafe { Box::from_raw(raw) };
+        st.init_default();
+        st
+    }
+
+    /// Allocate and initialize a fresh [`TandemState`] directly on the heap.
+    #[inline(never)]
+    pub fn fresh_boxed(io: &mut dyn TandemIo) -> Box<Self> {
+        let mut st = Self::default_boxed();
+        st.init_fresh(io);
+        st
     }
 
     pub fn fresh(io: &mut dyn TandemIo) -> Self {
