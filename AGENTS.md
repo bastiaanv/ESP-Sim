@@ -9,6 +9,7 @@ Instructions for coding agents working in **ESP-Sim** (`rust-port`).
 - Never commit real pump/CGM serial numbers, pairing keys, vendor keys, or bench captures. Use synthetic values only (e.g., `SIM00000AA`, `ZZSIM0012345`).
 - Commit messages follow `type(scope): message` with **no** co-author or attribution trailers.
 - Keep `firmware/Cargo.lock` in sync whenever `firmware/Cargo.toml` changes (CI builds with `--locked`).
+- Whenever you modify the control protocol (`crates/espsim-protocol`), runtime device settings (`crates/espsim-core/src/settings.rs`, `/device/settings`), or compile-time build constants (`crates/espsim-core/src/build_consts.rs`, `firmware/build.rs`, `espsim-config`), update [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and [`docs/WEB_AND_USB_API.md`](docs/WEB_AND_USB_API.md) (and [`.agents/skills/espsim-control/SKILL.md`](.agents/skills/espsim-control/SKILL.md) if USB/HTTP commands or transport rules change) in the same change.
 
 ## Repository Layout & Checks
 
@@ -22,7 +23,7 @@ cargo test --workspace --locked
 ```
 
 Key directories:
-- `crates/espsim-{core,crypto,protocol,dashpod,ypso,medtrum,tandem,cgm}` — pure `#![no_std]` device cores and helpers
+- `crates/espsim-{core,crypto,protocol,dashpod,ypso,medtrum,tandem,dana,cgm}` — pure `#![no_std]` device cores and helpers
 - `firmware/` — ESP-IDF v5.5 target binary (NimBLE FFI, HTTP server, NVS, OTA, OLED, USB Serial/JTAG bridge)
 - `tools/espsim-config/` — TUI + CLI configurator, budget estimator, and Cargo feature generator
 
@@ -51,10 +52,13 @@ Do **not** launch the interactive `espsim-config` TUI from an agent session. Use
 
 ```bash
 cargo run -p espsim-config -- configure \
-  --chip esp32s3 --pumps dash,o5,ypso,medtrum,tandem --cgms dexcom,person,air --output espsim.toml
+  --chip esp32s3 --pumps dash,o5,ypso,medtrum,tandem,dana --cgms dexcom,person,air --output espsim.toml
+cargo run -p espsim-config -- list-constants
 cargo run -p espsim-config -- validate espsim.toml
 cargo run -p espsim-config -- print-features espsim.toml --json
 ```
+
+Use `--const KEY=VALUE` on `configure` to override any compile-time `ESPSIM_*` constant by dotted key or env var name (see [`docs/PROTOCOL.md`](docs/PROTOCOL.md)).
 
 Build the firmware from `firmware/` using `cargo +esp`:
 
@@ -128,6 +132,7 @@ Confirm the backup file matches the exact flash size and that the partition tabl
 
 ## Where to Read Next
 
+- **Control protocol, declarative runtime settings, and compile-time build constants:** read [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (update it whenever changing protocol routes, settings, or `ESPSIM_*` constants).
 - **USB Serial/JTAG & HTTP control API:** read [`docs/WEB_AND_USB_API.md`](docs/WEB_AND_USB_API.md) before driving a board over serial or HTTP.
 - **Cross-repo agent skill:** [`.agents/skills/espsim-control/SKILL.md`](.agents/skills/espsim-control/SKILL.md) (for driving an ESP-Sim board from other repos).
 - **Device protocols & unverified behaviors:** [`docs/DEVICES.md`](docs/DEVICES.md).
