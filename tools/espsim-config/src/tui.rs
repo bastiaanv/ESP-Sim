@@ -313,27 +313,6 @@ impl App {
                 rows.push(Row::Item(ItemKind::Field(Field::Display)));
                 rows.push(Row::Item(ItemKind::Field(Field::UsbControl)));
 
-                let device_submenus: Vec<Screen> = ConstOwner::DEVICE_OWNERS
-                    .iter()
-                    .copied()
-                    .filter(|&o| {
-                        self.cfg.is_owner_enabled(o) && build_consts::owner_has_constants(o)
-                    })
-                    .map(Screen::Constants)
-                    .chain(
-                        self.cfg
-                            .cgms
-                            .caresens_air
-                            .then_some(Screen::ConfigureCaresensAir),
-                    )
-                    .collect();
-                if !device_submenus.is_empty() {
-                    rows.push(hdr("Device Configuration"));
-                    for sub in device_submenus {
-                        rows.push(Row::Item(ItemKind::Submenu(sub)));
-                    }
-                }
-
                 rows.push(hdr("Board Configuration"));
                 for &owner in ConstOwner::BOARD_OWNERS {
                     rows.push(Row::Item(ItemKind::Submenu(Screen::Constants(owner))));
@@ -474,40 +453,29 @@ impl App {
     }
 
     fn configurable_submenu(&self, f: Field) -> Option<(Screen, bool)> {
-        match f {
-            Field::Dash if build_consts::owner_has_constants(ConstOwner::PumpDash) => {
-                Some((Screen::Constants(ConstOwner::PumpDash), self.cfg.pumps.dash))
-            }
-            Field::Omnipod5 if build_consts::owner_has_constants(ConstOwner::PumpO5) => Some((
-                Screen::Constants(ConstOwner::PumpO5),
-                self.cfg.pumps.omnipod5,
-            )),
-            Field::Ypsopump if build_consts::owner_has_constants(ConstOwner::PumpYpso) => Some((
-                Screen::Constants(ConstOwner::PumpYpso),
-                self.cfg.pumps.ypsopump,
-            )),
-            Field::Medtrum if build_consts::owner_has_constants(ConstOwner::PumpMedtrum) => Some((
-                Screen::Constants(ConstOwner::PumpMedtrum),
-                self.cfg.pumps.medtrum,
-            )),
-            Field::Tandem if build_consts::owner_has_constants(ConstOwner::PumpTandem) => Some((
-                Screen::Constants(ConstOwner::PumpTandem),
-                self.cfg.pumps.tandem,
-            )),
-            Field::Dana if build_consts::owner_has_constants(ConstOwner::PumpDana) => {
-                Some((Screen::Constants(ConstOwner::PumpDana), self.cfg.pumps.dana))
-            }
-            Field::Dexcom if build_consts::owner_has_constants(ConstOwner::CgmDexcom) => Some((
-                Screen::Constants(ConstOwner::CgmDexcom),
-                self.cfg.cgms.dexcom,
-            )),
-            Field::CaresensAir => Some((Screen::ConfigureCaresensAir, self.cfg.cgms.caresens_air)),
-            Field::Display if build_consts::owner_has_constants(ConstOwner::Display) => Some((
-                Screen::Constants(ConstOwner::Display),
-                self.cfg.features.display,
-            )),
-            _ => None,
+        if f == Field::CaresensAir {
+            return Some((
+                Screen::ConfigureCaresensAir,
+                self.cfg.is_owner_enabled(ConstOwner::CgmAir),
+            ));
         }
+        let owner = match f {
+            Field::Dash => ConstOwner::PumpDash,
+            Field::Omnipod5 => ConstOwner::PumpO5,
+            Field::Ypsopump => ConstOwner::PumpYpso,
+            Field::Medtrum => ConstOwner::PumpMedtrum,
+            Field::Tandem => ConstOwner::PumpTandem,
+            Field::Dana => ConstOwner::PumpDana,
+            Field::Dexcom => ConstOwner::CgmDexcom,
+            Field::Display => ConstOwner::Display,
+            _ => return None,
+        };
+        build_consts::owner_has_constants(owner)
+            .then(|| (Screen::Constants(owner), self.cfg.is_owner_enabled(owner)))
+    }
+
+    fn show_configure_hint(&self, f: Field, is_selected: bool) -> bool {
+        is_selected && matches!(self.configurable_submenu(f), Some((_, true)))
     }
 
     fn activate(&mut self) {
@@ -897,10 +865,10 @@ fn draw(frame: &mut Frame, app: &App) {
                             ),
                             Span::raw(format!("{:<24}", field.label())),
                         ];
-                        if let Some((_, true)) = app.configurable_submenu(field) {
+                        if app.show_configure_hint(field, is_selected) {
                             spans.push(Span::styled(
                                 " [e] Configure",
-                                Style::default().fg(Color::DarkGray),
+                                Style::default().fg(Color::Cyan),
                             ));
                         } else if field == Field::VirtualPerson && !app.cfg.cgms.any() {
                             spans.push(Span::styled(
@@ -1441,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn build_constants_follow_enabled_devices() {
+    fn device_configuration_uses_hover_configure_only() {
         let mut cfg = SimConfig::preset_all_s3();
         cfg.pumps = PumpsConfig::none();
         cfg.cgms = CgmsConfig {
@@ -1475,33 +1443,28 @@ mod tests {
                 ConstOwner::Display
             ))))
         );
+        assert!(!app.show_configure_hint(Field::Dana, true));
+        assert!(!app.show_configure_hint(Field::CaresensAir, true));
+        assert!(!app.show_configure_hint(Field::Display, true));
 
-        let mut app = test_app(SimConfig::preset_all_s3());
-        app.cfg.pumps.medtrum = false;
-        app.cfg.cgms.caresens_air = false;
+        let app = test_app(SimConfig::preset_all_s3());
         let rows = app.rows_for_screen();
-        assert!(rows.contains(&hdr("Device Configuration")));
+        assert!(!rows.contains(&hdr("Device Configuration")));
         assert!(
-            rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
-                ConstOwner::PumpTandem
-            ))))
-        );
-        assert!(
-            rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
                 ConstOwner::PumpDana
             ))))
         );
-        assert!(
-            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
-                ConstOwner::PumpMedtrum
-            ))))
-        );
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir))));
-        assert!(
-            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
-                ConstOwner::Display
-            ))))
-        );
+        // Hint is only shown for the currently selected enabled configurable row.
+        assert!(!app.show_configure_hint(Field::Dana, false));
+        assert!(app.show_configure_hint(Field::Dana, true));
+        assert!(!app.show_configure_hint(Field::Medtrum, false));
+        assert!(app.show_configure_hint(Field::Medtrum, true));
+        assert!(!app.show_configure_hint(Field::Tandem, false));
+        assert!(app.show_configure_hint(Field::Tandem, true));
+        assert!(!app.show_configure_hint(Field::CaresensAir, false));
+        assert!(app.show_configure_hint(Field::CaresensAir, true));
+        assert!(!app.show_configure_hint(Field::Display, true));
     }
 
     #[test]
@@ -1602,8 +1565,9 @@ mod tests {
         assert_eq!(app.cfg.board.tz, "CET-1CEST");
         app.go_back();
 
-        select_item(&mut app, ItemKind::Submenu(Screen::ConfigureCaresensAir));
-        app.activate();
+        select_item(&mut app, ItemKind::Field(Field::CaresensAir));
+        app.edit_or_configure(true);
+        assert_eq!(app.screen, Screen::ConfigureCaresensAir);
         select_item(&mut app, ItemKind::Field(Field::AirReplayPath));
         app.editing = Some("replays/air-replay.bin".into());
         app.commit_edit();
@@ -1620,21 +1584,28 @@ mod tests {
     fn switching_chip_updates_display_submenu() {
         let mut app = test_app(SimConfig::preset_all_s3());
         assert!(!app.cfg.features.display);
-        assert!(!app
-            .selectable_items()
-            .contains(&ItemKind::Submenu(Screen::Constants(ConstOwner::Display))));
+        assert_eq!(
+            app.configurable_submenu(Field::Display),
+            Some((Screen::Constants(ConstOwner::Display), false))
+        );
+        assert!(!app.show_configure_hint(Field::Display, true));
 
         select_item(&mut app, ItemKind::Field(Field::Chip));
         app.activate();
         assert_eq!(app.cfg.chip, Chip::Esp32C3);
         assert!(app.cfg.features.display);
-        assert!(app
-            .selectable_items()
-            .contains(&ItemKind::Submenu(Screen::Constants(ConstOwner::Display))));
+        assert_eq!(
+            app.configurable_submenu(Field::Display),
+            Some((Screen::Constants(ConstOwner::Display), true))
+        );
+        assert!(app.show_configure_hint(Field::Display, true));
         assert_eq!(
             app.submenu_summary(Screen::Constants(ConstOwner::Display)),
             "5, 6"
         );
+        select_item(&mut app, ItemKind::Field(Field::Display));
+        app.edit_or_configure(true);
+        assert_eq!(app.screen, Screen::Constants(ConstOwner::Display));
     }
 
     #[test]
