@@ -54,6 +54,7 @@ pub const PUMP_YPSO: u8 = 1;
 pub const PUMP_MEDTRUM: u8 = 2;
 pub const PUMP_TANDEM: u8 = 3;
 pub const PUMP_DANA: u8 = 4;
+pub const PUMP_NONE: u8 = 255;
 
 const fn const_parse_usize(s: &str) -> Option<usize> {
     let b = s.as_bytes();
@@ -95,11 +96,12 @@ pub const fn pump_compiled(pump: u8) -> bool {
         PUMP_MEDTRUM => cfg!(feature = "pump-medtrum"),
         PUMP_TANDEM => cfg!(feature = "pump-tandem"),
         PUMP_DANA => cfg!(feature = "pump-dana"),
+        PUMP_NONE => true,
         _ => false,
     }
 }
 
-/// First compiled-in pump, or `PUMP_POD` if this is a CGM-only build.
+/// First compiled-in pump, or `PUMP_NONE` if this is a CGM-only build.
 pub const fn default_pump_id() -> u8 {
     if cfg!(feature = "pump-dash") {
         PUMP_POD
@@ -112,7 +114,7 @@ pub const fn default_pump_id() -> u8 {
     } else if cfg!(feature = "pump-dana") {
         PUMP_DANA
     } else {
-        PUMP_POD
+        PUMP_NONE
     }
 }
 
@@ -161,6 +163,7 @@ pub fn pump_name(pump: u8) -> &'static str {
         PUMP_MEDTRUM => "Medtrum patch",
         PUMP_TANDEM => "Tandem pump",
         PUMP_DANA => "Dana-i",
+        PUMP_NONE => "No pump",
         _ => "Omnipod pod",
     }
 }

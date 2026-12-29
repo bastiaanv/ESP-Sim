@@ -36,7 +36,7 @@ use esp_idf_sys as sys;
 use espsim_core::adv_watch::AdvWatch;
 use espsim_core::bond_half::{bond_cgm_irks, bond_half_pick, BondAddr, BondIrk, BOND_CGM_NS};
 
-use crate::config::{PUMP_DANA, PUMP_MEDTRUM, PUMP_TANDEM, PUMP_YPSO};
+use crate::config::{PUMP_DANA, PUMP_MEDTRUM, PUMP_NONE, PUMP_POD, PUMP_TANDEM, PUMP_YPSO};
 use crate::json_util;
 use crate::store;
 
@@ -292,6 +292,7 @@ static YPSO_MODE: AtomicBool = AtomicBool::new(false);
 static MEDTRUM_MODE: AtomicBool = AtomicBool::new(false);
 static TANDEM_MODE: AtomicBool = AtomicBool::new(false);
 static DANA_MODE: AtomicBool = AtomicBool::new(false);
+static PUMP_NONE_MODE: AtomicBool = AtomicBool::new(false);
 static SYNCED: AtomicBool = AtomicBool::new(false);
 static MEDTRUM_STATUS_NOTIFY: AtomicBool = AtomicBool::new(false);
 static LISTENING: AtomicBool = AtomicBool::new(false);
@@ -412,7 +413,9 @@ static mut CGM_REPAIR: RepairState = RepairState::empty();
 
 fn set_name(instance: u8) -> &'static str {
     if instance == POD_INSTANCE {
-        if MEDTRUM_MODE.load(Ordering::Relaxed) {
+        if PUMP_NONE_MODE.load(Ordering::Relaxed) {
+            "none"
+        } else if MEDTRUM_MODE.load(Ordering::Relaxed) {
             "Medtrum base"
         } else if YPSO_MODE.load(Ordering::Relaxed) {
             "YpsoPump"
@@ -493,6 +496,12 @@ extern "C" fn gap_access(
             let st = ADV.lock().unwrap();
             if cgm_slot(conn_handle) >= 0 {
                 st.cgm_name.clone()
+            } else if PUMP_NONE_MODE.load(Ordering::Relaxed) {
+                if st.cgm_name.is_empty() {
+                    "ESP-Sim".to_string()
+                } else {
+                    st.cgm_name.clone()
+                }
             } else if YPSO_MODE.load(Ordering::Relaxed) {
                 st.ypso_name.clone()
             } else if TANDEM_MODE.load(Ordering::Relaxed) {
@@ -2555,14 +2564,16 @@ extern "C" fn on_sync() {
             addr[0]
         );
         SYNCED.store(true, Ordering::SeqCst);
-        if MEDTRUM_MODE.load(Ordering::Relaxed) {
-            medtrum_advertise_now();
-        } else if TANDEM_MODE.load(Ordering::Relaxed) {
-            tandem_advertise_now();
-        } else if DANA_MODE.load(Ordering::Relaxed) {
-            dana_advertise_now();
-        } else {
-            pod_advertise_now();
+        if !PUMP_NONE_MODE.load(Ordering::Relaxed) {
+            if MEDTRUM_MODE.load(Ordering::Relaxed) {
+                medtrum_advertise_now();
+            } else if TANDEM_MODE.load(Ordering::Relaxed) {
+                tandem_advertise_now();
+            } else if DANA_MODE.load(Ordering::Relaxed) {
+                dana_advertise_now();
+            } else {
+                pod_advertise_now();
+            }
         }
         cgm_advertise_now();
     }
@@ -2589,6 +2600,7 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         MEDTRUM_MODE.store(pump_mode == PUMP_MEDTRUM, Ordering::Relaxed);
         TANDEM_MODE.store(pump_mode == PUMP_TANDEM, Ordering::Relaxed);
         DANA_MODE.store(pump_mode == PUMP_DANA, Ordering::Relaxed);
+        PUMP_NONE_MODE.store(pump_mode == PUMP_NONE, Ordering::Relaxed);
         if let Some(name) = adv_name {
             let mut st = ADV.lock().unwrap();
             if pump_mode == PUMP_TANDEM {
@@ -2630,10 +2642,12 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
                 #[cfg(feature = "pump-dana")]
                 tables.push(build_dana_services());
             }
-            _ => {
+            PUMP_NONE => {}
+            PUMP_POD => {
                 #[cfg(feature = "pump-dash")]
                 tables.push(build_pod_services());
             }
+            _ => {}
         }
         #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
         tables.push(build_cgm_services());
@@ -2671,7 +2685,9 @@ pub fn adv_watch(now: i64) {
     }
     let (pump_due, cgm_due) = {
         let mut st = ADV.lock().unwrap();
-        let pump_wanted = if MEDTRUM_MODE.load(Ordering::Relaxed) {
+        let pump_wanted = if PUMP_NONE_MODE.load(Ordering::Relaxed) {
+            false
+        } else if MEDTRUM_MODE.load(Ordering::Relaxed) {
             st.medtrum_on && MEDTRUM_CONN.load(Ordering::Relaxed) == CONN_NONE
         } else if TANDEM_MODE.load(Ordering::Relaxed) {
             st.tandem_set && TANDEM_CONN.load(Ordering::Relaxed) == CONN_NONE
@@ -2689,7 +2705,7 @@ pub fn adv_watch(now: i64) {
         let cd = st.cgm_watch.due(cgm_wanted, cgm_active, now);
         (pd, cd)
     };
-    if pump_due {
+    if pump_due && !PUMP_NONE_MODE.load(Ordering::Relaxed) {
         log::warn!(
             "ble: restarting idle advertising set 0 ({})",
             set_name(POD_INSTANCE)

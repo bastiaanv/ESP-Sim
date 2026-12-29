@@ -41,10 +41,17 @@
   <div class="card">
     <h2>Simulate</h2>
     <div class="seg" id="pumpSel">
+      <button type="button" data-pump="none">No pump</button>
 {{PUMP_BUTTONS_HTML}}
     </div>
 {{YPSO_FWBOX_HTML}}
-    <div class="muted" style="margin-top:10px">One pump at a time; the board restarts to switch. Switching between DASH and Omnipod 5 forgets the pod. Changing only the YpsoPump firmware keeps the same pump (key, serial, history) unless "as a new YpsoPump" is ticked. Off is not simulated: the board always runs one of these pumps.</div>
+    <div class="muted" style="margin-top:10px">One pump at a time; the board restarts to switch. Choose No pump to disable pump simulation and Bluetooth advertising. Switching between DASH and Omnipod 5 forgets the pod. Changing only the YpsoPump firmware keeps the same pump (key, serial, history) unless "as a new YpsoPump" is ticked.</div>
+  </div>
+  <div id="nonePanel" hidden>
+    <section class="card">
+      <h2>No pump</h2>
+      <div class="muted">Pump simulation is off. No pump Bluetooth service is registered or advertised. Choose a pump above to start one.</div>
+    </section>
   </div>
 {{PUMP_PANELS_HTML}}
 </main>
@@ -70,6 +77,7 @@
       (tell || toast)(q); return false;
     }
     const BODY = {
+      'none': {command:'pumpSelect', pump:255},
       'pod-dash': {command:'pumpSelect', pump:0, podType:0},
       'pod-o5': {command:'pumpSelect', pump:0, podType:1},
       'medtrum': {command:'pumpSelect', pump:2},
@@ -106,8 +114,9 @@
     async function select(){
       let s; try { s = await (await fetch('/settings/status')).json(); }
       catch(e){ setTimeout(select, 2000); return; }
-      let p = 'pod-o5';
-      if (s.pump === 1) p = 'ypso';
+      let p = 'none';
+      if (s.pump === 255) p = 'none';
+      else if (s.pump === 1) p = 'ypso';
       else if (s.pump === 2) p = 'medtrum';
       else if (s.pump === 3) p = 'tandem';
       else if (s.pump === 4) p = 'dana';
@@ -122,6 +131,7 @@
       if (p === 'ypso' && !fwPicked && fwIn) {
         try { const y = await (await fetch('/ypso')).json(); if (y.fw != null) fwIn.value = String(y.fw); } catch (e) {}
       }
+      setHidden('nonePanel', p !== 'none');
       setHidden('podPanel', !(p === 'pod-dash' || p === 'pod-o5'));
       setHidden('ypsoPanel', p !== 'ypso');
       setHidden('medtrumPanel', p !== 'medtrum');

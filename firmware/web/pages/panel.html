@@ -197,7 +197,11 @@ async function refreshBoard(){
     oV('fwSize', f.size ? (Math.round(f.size/1024)+' KB ('+f.size+' bytes)') : '—');
 
     oV('ovPumpName', s.pumpName || '—');
-    if (s.pump === 0) {
+    if (s.pump === 255) {
+      oV('ovPumpName', 'No pump'); oChip('ovPumpState', 'off');
+      oV('ovPumpModel', '—'); oV('ovPumpPaired', '—'); oV('ovPumpRes', '—');
+      oV('ovPumpNote', 'No pump is advertising.');
+    } else if (s.pump === 0) {
       const p = await (await fetch('/status')).json();
       oV('msgSeq', p.msgSeq); oV('cmdSeq', p.cmdSeq); oV('nonceSeq', p.nonceSeq);
       oV('eapSeq', p.eapAkaSeq); oV('progSeq', p.lastProgSeqNum);

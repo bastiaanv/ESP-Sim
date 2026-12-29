@@ -30,7 +30,7 @@ use esp_idf_sys as sys;
 
 use config::{
     default_pump_id, pump_compiled, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_DANA, PUMP_MEDTRUM,
-    PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
+    PUMP_NONE, PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
 };
 
 fn set_clock(pod_saved_s: Option<i64>) {
@@ -152,9 +152,13 @@ fn main() {
         PUMP_MEDTRUM => {
             ble::start(PUMP_MEDTRUM, 0, None);
         }
+        PUMP_NONE => {
+            log::warn!("pump: disabled (No pump)");
+            ble::start(PUMP_NONE, 0, None);
+        }
         _ => {
             // CGM-only build
-            ble::start(pump, 0, None);
+            ble::start(PUMP_NONE, 0, None);
         }
     }
 

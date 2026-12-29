@@ -542,6 +542,16 @@ mod tests {
                 let html = assemble_page(&dir, page, &f);
                 assert!(!html.contains("{{"), "{name}/{page} has placeholder");
                 assert!(html.contains("</html>"), "{name}/{page} truncated");
+                if page == "pump" {
+                    assert!(
+                        html.contains("data-pump=\"none\""),
+                        "{name}/pump missing No pump button"
+                    );
+                    assert!(
+                        html.contains("id=\"nonePanel\""),
+                        "{name}/pump missing nonePanel"
+                    );
+                }
             }
         }
     }

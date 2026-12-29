@@ -142,6 +142,7 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `{"command":"pumpSelect","pump":2}` (Medtrum Nano)
   - `{"command":"pumpSelect","pump":3}` (Tandem Mobi)
   - `{"command":"pumpSelect","pump":4}` (Sooil Dana-i)
+  - `{"command":"pumpSelect","pump":255}` (No pump)
 - **Omnipod** (`POST /command` / `pod.command`):
   - `changeReservoir`: `{"command":"changeReservoir","value":0..200}`
   - `setActiveTime`: `{"command":"setActiveTime","value":<minutes>}`

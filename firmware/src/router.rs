@@ -10,7 +10,7 @@ use espsim_protocol::CommandRoute;
 
 use crate::config::{
     self, active_chip, pump_compiled, pump_name, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_DANA,
-    PUMP_MEDTRUM, PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
+    PUMP_MEDTRUM, PUMP_NONE, PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
 };
 use crate::json_util;
 use crate::store;
@@ -53,10 +53,12 @@ fn handle_pump_select(body: &str) -> RouteResponse {
     let Some(pump_i) = json_util::j_i64(&v, "pump") else {
         return err(400, "missing pump");
     };
-    if !(i64::from(PUMP_POD)..=i64::from(PUMP_DANA)).contains(&pump_i) {
+    if !(i64::from(PUMP_POD)..=i64::from(PUMP_DANA)).contains(&pump_i)
+        && pump_i != i64::from(PUMP_NONE)
+    {
         return err(
             400,
-            "pump is 0 (Omnipod pod), 1 (YpsoPump), 2 (Medtrum base), 3 (Tandem pump) or 4 (Dana-i)",
+            "pump is 0 (Omnipod pod), 1 (YpsoPump), 2 (Medtrum base), 3 (Tandem pump), 4 (Dana-i) or 255 (No pump)",
         );
     }
     let pump = pump_i as u8;
@@ -99,7 +101,7 @@ fn handle_pump_select(body: &str) -> RouteResponse {
         _ => {}
     }
 
-    if pump != bp {
+    if pump != bp && bp != PUMP_NONE {
         crate::ble::forget_half(false, pump_name(bp));
     }
     store::save_pump(pump);
@@ -212,6 +214,9 @@ pub fn handle_route(route: CommandRoute, body: &str, query: Option<RouteQuery>) 
             None => err(404, "the board is not a pod"),
         },
         CommandRoute::PodCommand => {
+            if bp != PUMP_POD {
+                return err(404, "the board is not a pod");
+            }
             #[cfg(feature = "pump-dash")]
             {
                 match crate::pod_app::command(body) {

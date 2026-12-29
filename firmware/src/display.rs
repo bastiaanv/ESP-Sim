@@ -13,7 +13,8 @@ mod inner {
     };
 
     use crate::config::{
-        ESPSIM_DISPLAY_SCL, ESPSIM_DISPLAY_SDA, PUMP_DANA, PUMP_MEDTRUM, PUMP_TANDEM, PUMP_YPSO,
+        ESPSIM_DISPLAY_SCL, ESPSIM_DISPLAY_SDA, PUMP_DANA, PUMP_MEDTRUM, PUMP_NONE, PUMP_POD,
+        PUMP_TANDEM, PUMP_YPSO,
     };
 
     const COL_OFFSET: u8 = 28;
@@ -78,10 +79,12 @@ mod inner {
                 #[cfg(feature = "pump-dana")]
                 crate::dana_app::display_status(&mut s);
             }
-            _ => {
+            PUMP_NONE => {}
+            PUMP_POD => {
                 #[cfg(feature = "pump-dash")]
                 crate::pod_app::display_status(&mut s);
             }
+            _ => {}
         }
         if !s.name.is_empty() {
             info.sims[usize::from(info.n_sims)] = s;
