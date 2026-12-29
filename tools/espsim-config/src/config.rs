@@ -731,10 +731,27 @@ impl SimConfig {
 
         for (k, v) in &self.constants {
             if let Some(spec) = build_consts::find(k) {
-                if let ConstKind::Int { min, max, .. } = spec.kind {
-                    match v.trim().parse::<i64>() {
+                match spec.kind {
+                    ConstKind::Int { min, max, .. } => match v.trim().parse::<i64>() {
                         Ok(n) if (min..=max).contains(&n) => {}
                         _ => errors.push(format!("{k} must be an integer in {min}..={max}.")),
+                    },
+                    ConstKind::Enum { options } => {
+                        if !options.iter().any(|opt| opt.eq_ignore_ascii_case(v.trim())) {
+                            errors.push(format!("{k} must be one of: {}.", options.join(", ")));
+                        }
+                    }
+                    ConstKind::Text {
+                        max_len,
+                        allow_empty,
+                        ..
+                    } => {
+                        let t = v.trim();
+                        if t.is_empty() && !allow_empty {
+                            errors.push(format!("{k} must not be empty."));
+                        } else if t.len() > max_len {
+                            errors.push(format!("{k} max length is {max_len}."));
+                        }
                     }
                 }
             } else {

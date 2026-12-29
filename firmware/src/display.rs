@@ -56,9 +56,16 @@ mod inner {
     }
 
     fn gather(pump_kind: u8, info: &mut ScreenInfo) {
-        let (ssid, ip) = crate::wifi::net_status();
-        info.ssid.set(&ssid);
-        info.ip.set(&ip);
+        let id_n = crate::identify::active_blinks();
+        if id_n > 0 {
+            let tag = format!("ID #{id_n}");
+            info.ssid.set(&tag);
+            info.ip.set(&tag);
+        } else {
+            let (ssid, ip) = crate::wifi::net_status();
+            info.ssid.set(&ssid);
+            info.ip.set(&ip);
+        }
         info.n_sims = 0;
 
         let mut s = SimStatus::default();

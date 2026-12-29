@@ -14,11 +14,254 @@ use serde::Serialize;
 
 use crate::codegen;
 use crate::config::SimConfig;
+use crate::usb_client;
 
 pub const BOOTLOADER_HINT: &str =
     "Board is not in bootloader mode. Hold BOOT, tap RST (or EN), release BOOT (or replug USB), then retry.";
 pub const NVS_OFFSET: &str = "0x9000";
 pub const NVS_SIZE: &str = "0x6000";
+
+/// Distinct LED color palette paired with 1-based board indices (`#1..#N`).
+pub const IDENTIFY_PALETTE: &[(&str, &str)] = &[
+    ("Cyan", "#00B4FF"),
+    ("Green", "#00E640"),
+    ("Magenta", "#E030FF"),
+    ("Amber", "#FFB000"),
+    ("Red", "#FF3030"),
+];
+
+pub fn identify_color_for_index(index_1based: usize) -> (&'static str, &'static str) {
+    let idx = index_1based.saturating_sub(1) % IDENTIFY_PALETTE.len();
+    IDENTIFY_PALETTE[idx]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FirmwareStatus {
+    /// Running ESP-Sim firmware (responded to USB JSON-Lines `hello`).
+    EspSim {
+        version: String,
+        pump: Option<String>,
+        ip: Option<String>,
+        supports_identify: bool,
+    },
+    /// Probed chip via bootloader, but no ESP-Sim USB firmware responded.
+    Unflashed,
+    /// Port detected but could not be probed (hold BOOT + RST or check permissions).
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectedBoard {
+    pub index: usize,
+    pub port: DetectedPort,
+    pub chip: Option<Chip>,
+    pub flash_mb: Option<u32>,
+    pub mac: Option<String>,
+    pub ready: bool,
+    pub detail: String,
+    pub hint: Option<String>,
+    pub firmware: FirmwareStatus,
+    pub identifying: bool,
+}
+
+impl ConnectedBoard {
+    pub fn supports_identify(&self) -> bool {
+        matches!(
+            self.firmware,
+            FirmwareStatus::EspSim {
+                supports_identify: true,
+                ..
+            }
+        )
+    }
+
+    pub fn color_info(&self) -> (&'static str, &'static str) {
+        identify_color_for_index(self.index)
+    }
+
+    pub fn status_label(&self) -> String {
+        match &self.firmware {
+            FirmwareStatus::EspSim {
+                version, pump, ip, ..
+            } => {
+                let mut extra = Vec::new();
+                if let Some(p) = pump {
+                    extra.push(p.as_str());
+                }
+                if let Some(addr) = ip {
+                    extra.push(addr.as_str());
+                }
+                if extra.is_empty() {
+                    format!("ESP-Sim v{version}")
+                } else {
+                    format!("ESP-Sim v{version} ({})", extra.join(" @ "))
+                }
+            }
+            FirmwareStatus::Unflashed => match self.flash_mb {
+                Some(mb) => format!("Unflashed ({mb} MB)"),
+                None => "Unflashed".into(),
+            },
+            FirmwareStatus::Unreachable => "Not ready".into(),
+        }
+    }
+}
+
+fn probe_single_connected_board(index: usize, port: DetectedPort) -> ConnectedBoard {
+    if let Some(info) = usb_client::probe_running_board(&port.port) {
+        let version = info.firmware_version.unwrap_or_else(|| "?".into());
+        let mut detail_parts = Vec::new();
+        if let Some(c) = info.chip {
+            detail_parts.push(c.as_str().to_string());
+        }
+        let mut fw_desc = format!("ESP-Sim v{version}");
+        match (&info.pump, &info.ip) {
+            (Some(p), Some(ip)) => fw_desc.push_str(&format!(" ({p} @ {ip})")),
+            (Some(p), None) => fw_desc.push_str(&format!(" ({p})")),
+            (None, Some(ip)) => fw_desc.push_str(&format!(" ({ip})")),
+            (None, None) => {}
+        }
+        detail_parts.push(fw_desc);
+        return ConnectedBoard {
+            index,
+            port,
+            chip: info.chip,
+            flash_mb: None,
+            mac: None,
+            ready: true,
+            detail: detail_parts.join(", "),
+            hint: None,
+            firmware: FirmwareStatus::EspSim {
+                version,
+                pump: info.pump,
+                ip: info.ip,
+                supports_identify: info.supports_identify,
+            },
+            identifying: false,
+        };
+    }
+
+    let probe = probe_board(&port.port);
+    if probe.ready {
+        ConnectedBoard {
+            index,
+            port,
+            chip: probe.chip,
+            flash_mb: probe.flash_mb,
+            mac: probe.mac,
+            ready: true,
+            detail: format!("{} · Unflashed", probe.detail),
+            hint: None,
+            firmware: FirmwareStatus::Unflashed,
+            identifying: false,
+        }
+    } else {
+        ConnectedBoard {
+            index,
+            port,
+            chip: None,
+            flash_mb: None,
+            mac: None,
+            ready: false,
+            detail: probe.detail,
+            hint: probe.hint,
+            firmware: FirmwareStatus::Unreachable,
+            identifying: false,
+        }
+    }
+}
+
+/// Probe every detected serial port in parallel (non-invasive USB `hello`
+/// first, falling back to `esptool.py`/`espflash`). When `auto_identify_multi`
+/// is true and 2+ boards are connected, starts color+blink identification on
+/// all ESP-Sim boards that support `board.identify`.
+pub fn probe_all_boards(auto_identify_multi: bool) -> Vec<ConnectedBoard> {
+    let ports = detect_ports();
+    if ports.is_empty() {
+        return Vec::new();
+    }
+    let mut boards: Vec<ConnectedBoard> = std::thread::scope(|s| {
+        let handles: Vec<_> = ports
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| s.spawn(move || probe_single_connected_board(i + 1, p)))
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    boards.sort_by_key(|b| b.index);
+    if auto_identify_multi && boards.len() >= 2 {
+        identify_boards(&mut boards, 15);
+    }
+    boards
+}
+
+/// Trigger distinct LED color + blink counts on all capable boards in parallel.
+/// Returns the number of boards that accepted the identify command.
+pub fn identify_boards(boards: &mut [ConnectedBoard], duration_s: u8) -> usize {
+    let results: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = boards
+            .iter()
+            .map(|b| {
+                let port = b.port.port.clone();
+                let blinks = b.index.clamp(1, 10) as u8;
+                let (_, color_hex) = b.color_info();
+                let ok = b.supports_identify();
+                s.spawn(move || {
+                    ok && usb_client::send_identify(&port, blinks, duration_s, Some(color_hex))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(false))
+            .collect()
+    });
+    let mut count = 0usize;
+    for (b, ok) in boards.iter_mut().zip(results) {
+        b.identifying = ok;
+        if ok {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Stop LED identification on all capable boards in parallel.
+pub fn stop_identify_boards(boards: &mut [ConnectedBoard]) {
+    std::thread::scope(|s| {
+        for b in boards.iter() {
+            if b.supports_identify() {
+                let port = b.port.port.clone();
+                s.spawn(move || {
+                    let _ = usb_client::send_identify(&port, 0, 1, None);
+                });
+            }
+        }
+    });
+    for b in boards.iter_mut() {
+        b.identifying = false;
+    }
+}
+
+fn pick_single_port(explicit_port: Option<&str>) -> Result<String> {
+    if let Some(p) = explicit_port {
+        return Ok(p.to_string());
+    }
+    let ports = detect_ports();
+    if ports.is_empty() {
+        eprintln!("\nHINT: No serial ports found. Connect the ESP32 via USB data cable.");
+        eprintln!("HINT: {BOOTLOADER_HINT}");
+        bail!("no ESP32 serial port detected");
+    }
+    if ports.len() > 1 {
+        eprintln!("Multiple ESP32 serial ports detected:");
+        for (i, p) in ports.iter().enumerate() {
+            eprintln!("  #{}: {}  {}", i + 1, p.port, p.description);
+        }
+        bail!("multiple serial ports connected; pass --port <PORT> (or use `espsim-config detect --probe --identify`)");
+    }
+    Ok(ports[0].port.clone())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetectedPort {
@@ -831,18 +1074,7 @@ pub fn run_flash(cfg: &SimConfig, explicit_port: Option<&str>) -> Result<()> {
             elf.display()
         );
     }
-    let port = match explicit_port {
-        Some(p) => p.to_string(),
-        None => {
-            let ports = detect_ports();
-            if ports.is_empty() {
-                eprintln!("\nHINT: No serial ports found. Connect the ESP32 via USB data cable.");
-                eprintln!("HINT: {BOOTLOADER_HINT}");
-                bail!("no ESP32 serial port detected");
-            }
-            ports[0].port.clone()
-        }
-    };
+    let port = pick_single_port(explicit_port)?;
     let pt_csv = partition_csv_for(cfg);
     let espflash = find_bin("espflash")
         .context("Missing `espflash`. Install via `cargo install espflash`.")?;
@@ -940,18 +1172,7 @@ fn erase_nvs_via_esptool(port: &str) -> Result<()> {
 /// Erase only the NVS partition (`0x9000`, `0x6000`), wiping saved Wi-Fi,
 /// BLE bonds, selected pump/CGM, device state, and history while keeping firmware.
 pub fn run_factory_reset(explicit_port: Option<&str>) -> Result<()> {
-    let port = match explicit_port {
-        Some(p) => p.to_string(),
-        None => {
-            let ports = detect_ports();
-            if ports.is_empty() {
-                eprintln!("\nHINT: No serial ports found. Connect the ESP32 via USB data cable.");
-                eprintln!("HINT: {BOOTLOADER_HINT}");
-                bail!("no ESP32 serial port detected");
-            }
-            ports[0].port.clone()
-        }
-    };
+    let port = pick_single_port(explicit_port)?;
 
     println!("Factory reset: erasing NVS ({NVS_OFFSET}, {NVS_SIZE}) on {port}...");
     if let Some(espflash) = find_bin("espflash") {

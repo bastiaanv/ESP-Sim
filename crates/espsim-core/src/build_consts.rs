@@ -327,6 +327,32 @@ pub const ALL: &[BuildConstSpec] = &[
         default_c3: "UTC0",
         description: "Default POSIX timezone string compiled into the firmware (e.g. UTC0).",
     },
+    BuildConstSpec {
+        env_var: "ESPSIM_LED_TYPE",
+        key: "led.type",
+        owner: ConstOwner::BoardSystem,
+        label: "Identify LED type",
+        kind: ConstKind::Enum {
+            options: &["auto", "ws2812", "gpio", "gpio_inv", "none"],
+        },
+        default_s3: "auto",
+        default_c3: "auto",
+        description: "Board LED driver for identify blinks (auto: XIAO GPIO 21 + DevKitC WS2812 GPIO 48 & 38 on S3, GPIO 8 on C3).",
+    },
+    BuildConstSpec {
+        env_var: "ESPSIM_LED_GPIO",
+        key: "led.gpio",
+        owner: ConstOwner::BoardSystem,
+        label: "Identify LED GPIO",
+        kind: ConstKind::Int {
+            min: -1,
+            max: 48,
+            unit: "GPIO",
+        },
+        default_s3: "-1",
+        default_c3: "-1",
+        description: "GPIO pin override for identify LED (-1 uses auto defaults).",
+    },
 ];
 
 /// Look up a compile-time constant by dotted key (`"dana.serial"`) or env var
@@ -353,7 +379,7 @@ mod tests {
 
     #[test]
     fn registry_has_unique_keys_and_env_vars() {
-        assert_eq!(ALL.len(), 14);
+        assert_eq!(ALL.len(), 16);
         for (i, a) in ALL.iter().enumerate() {
             assert!(!a.env_var.is_empty());
             assert!(!a.key.is_empty());
@@ -411,7 +437,7 @@ mod tests {
 
         assert_eq!(for_owner(ConstOwner::PumpDana).count(), 5);
         assert_eq!(for_owner(ConstOwner::BoardWifi).count(), 3);
-        assert_eq!(for_owner(ConstOwner::BoardSystem).count(), 2);
+        assert_eq!(for_owner(ConstOwner::BoardSystem).count(), 4);
         assert_eq!(for_owner(ConstOwner::Display).count(), 2);
         assert!(owner_has_constants(ConstOwner::PumpMedtrum));
         assert!(owner_has_constants(ConstOwner::PumpTandem));

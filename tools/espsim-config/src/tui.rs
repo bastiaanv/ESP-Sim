@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
-use crate::board::{self, BoardProbe, DetectedPort};
+use crate::board::{self, ConnectedBoard, FirmwareStatus};
 use crate::budget::{self, BudgetStatus};
 use crate::codegen;
 use crate::config::SimConfig;
@@ -30,6 +30,7 @@ use crate::config::SimConfig;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Main,
+    SelectBoard,
     Constants(ConstOwner),
     ConfigureCaresensAir,
 }
@@ -38,6 +39,7 @@ impl Screen {
     fn title(self) -> String {
         match self {
             Self::Main => "Configuration".into(),
+            Self::SelectBoard => "Configuration > Select Connected Board".into(),
             Self::Constants(owner) => format!("Configuration > {}", owner.title()),
             Self::ConfigureCaresensAir => "Configuration > Configure CareSens Air".into(),
         }
@@ -46,6 +48,7 @@ impl Screen {
     fn label(self) -> &'static str {
         match self {
             Self::Main => "Configuration",
+            Self::SelectBoard => "Select Board",
             Self::Constants(owner) => owner.submenu_label(),
             Self::ConfigureCaresensAir => "Configure CareSens Air",
         }
@@ -54,6 +57,7 @@ impl Screen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Field {
+    Board,
     Chip,
     Dash,
     Omnipod5,
@@ -72,6 +76,7 @@ enum Field {
 impl Field {
     fn label(self) -> &'static str {
         match self {
+            Self::Board => "Device",
             Self::Chip => "Chip",
             Self::Dash => "Omnipod DASH",
             Self::Omnipod5 => "Omnipod 5",
@@ -114,6 +119,7 @@ impl Field {
 enum ItemKind {
     Field(Field),
     Const(&'static BuildConstSpec),
+    Board(usize),
     Submenu(Screen),
     Back,
 }
@@ -149,10 +155,10 @@ enum ProbeSync {
 }
 
 struct ProbeOutcome {
-    ports: Vec<DetectedPort>,
-    probe: Option<BoardProbe>,
+    boards: Vec<ConnectedBoard>,
     sync: ProbeSync,
     manual: bool,
+    auto_identified: bool,
 }
 
 struct App {
@@ -164,9 +170,10 @@ struct App {
     preset_idx: usize,
     editing: Option<String>,
     confirm: Option<ConfirmModal>,
-    board_ports: Vec<DetectedPort>,
-    board_probe: Option<BoardProbe>,
+    boards: Vec<ConnectedBoard>,
+    selected_board: usize,
     board_hint: Option<String>,
+    identifying: bool,
     probing: bool,
     probe_rx: Option<mpsc::Receiver<ProbeOutcome>>,
     status: String,
@@ -176,12 +183,12 @@ struct App {
 impl App {
     #[cfg(test)]
     fn new(cfg: SimConfig, path: &Path) -> Self {
-        Self::with_ports(cfg, path, Vec::new())
+        Self::with_boards(cfg, path, Vec::new())
     }
 
-    fn with_ports(cfg: SimConfig, path: &Path, board_ports: Vec<DetectedPort>) -> Self {
-        let status = if let Some(p) = board_ports.first() {
-            format!("Loaded {} | board: {}", path.display(), p.port)
+    fn with_boards(cfg: SimConfig, path: &Path, boards: Vec<ConnectedBoard>) -> Self {
+        let status = if let Some(b) = boards.first() {
+            format!("Loaded {} | board: {}", path.display(), b.port.port)
         } else {
             format!("Loaded {}", path.display())
         };
@@ -194,9 +201,10 @@ impl App {
             preset_idx: 0,
             editing: None,
             confirm: None,
-            board_ports,
-            board_probe: None,
+            boards,
+            selected_board: 0,
             board_hint: None,
+            identifying: false,
             probing: false,
             probe_rx: None,
             status,
@@ -204,11 +212,55 @@ impl App {
         }
     }
 
+    fn active_board(&self) -> Option<&ConnectedBoard> {
+        self.boards.get(self.selected_board)
+    }
+
+    fn select_board(&mut self, idx: usize) {
+        if idx >= self.boards.len() {
+            return;
+        }
+        self.selected_board = idx;
+        if self.identifying {
+            board::stop_identify_boards(&mut self.boards);
+            self.identifying = false;
+        }
+        let b = &self.boards[idx];
+        self.board_hint = b.hint.clone();
+        self.status = format!(
+            "Selected #{} {}: {}",
+            b.index,
+            b.port.port,
+            b.status_label()
+        );
+    }
+
+    fn toggle_identify(&mut self, duration_s: u8) {
+        if self.boards.is_empty() {
+            self.status = "No connected boards to identify".into();
+            return;
+        }
+        if self.identifying {
+            board::stop_identify_boards(&mut self.boards);
+            self.identifying = false;
+            self.status = "Stopped LED identification".into();
+            return;
+        }
+        let count = board::identify_boards(&mut self.boards, duration_s);
+        if count > 0 {
+            self.identifying = true;
+            self.status =
+                format!("Identifying {count} board(s) for {duration_s}s (press i to stop)");
+        } else {
+            self.status = "No connected board supports LED identify (flash ESP-Sim first)".into();
+        }
+    }
+
     fn chip_mismatch_warning(&self) -> Option<String> {
-        let detected = self.board_probe.as_ref().and_then(|p| p.chip)?;
+        let detected = self.active_board().and_then(|b| b.chip)?;
         (detected != self.cfg.chip).then(|| {
             format!(
-                "Connected board is {}, but target is {}.",
+                "Selected board is {}, but target is {}.",
                 detected.as_str(),
                 self.cfg.chip.as_str()
             )
@@ -289,88 +341,107 @@ impl App {
     }
 
     #[cfg(test)]
-    fn apply_probe(&mut self, probe: BoardProbe) {
-        self.apply_probe_with_sync(probe, true);
+    fn apply_probe_boards(&mut self, boards: Vec<ConnectedBoard>, sync: ProbeSync) {
+        self.apply_probe_outcome(ProbeOutcome {
+            boards,
+            sync,
+            manual: true,
+            auto_identified: false,
+        });
     }
 
-    fn apply_probe_with_sync(&mut self, probe: BoardProbe, sync_chip: bool) {
-        if probe.ready {
+    fn apply_probe_outcome(&mut self, outcome: ProbeOutcome) {
+        let prev_port = self.active_board().map(|b| b.port.port.clone());
+        self.boards = outcome.boards;
+        self.identifying = outcome.auto_identified || self.boards.iter().any(|b| b.identifying);
+
+        if self.boards.is_empty() {
+            self.selected_board = 0;
+            if outcome.manual {
+                self.board_hint = Some(format!(
+                    "No ESP32 serial port detected. {}",
+                    board::BOOTLOADER_HINT
+                ));
+                self.status = "No ESP32 board detected".into();
+            } else {
+                self.board_hint = None;
+            }
+            return;
+        }
+
+        // Preserve previously selected port across re-probes when still present.
+        self.selected_board = prev_port
+            .and_then(|prev| self.boards.iter().position(|b| b.port.port == prev))
+            .unwrap_or(0);
+
+        let sync_chip = match outcome.sync {
+            ProbeSync::Always => true,
+            ProbeSync::IfClean => !self.dirty,
+            ProbeSync::Never => false,
+        };
+        let mut mismatch = false;
+        let mut synced_chip = None;
+        let (port_str, detail, ready, hint) = {
+            let b = &self.boards[self.selected_board];
+            (
+                b.port.port.clone(),
+                b.detail.clone(),
+                b.ready,
+                b.hint.clone(),
+            )
+        };
+        if ready {
             self.board_hint = None;
-            let mut mismatch = false;
-            if let Some(chip) = probe.chip {
+            if let Some(chip) = self.boards[self.selected_board].chip {
                 if self.cfg.chip != chip {
                     if sync_chip {
-                        self.cfg.set_chip(chip);
-                        self.dirty = true;
+                        synced_chip = Some(chip);
                     } else {
                         mismatch = true;
                     }
                 }
             }
+            if let Some(chip) = synced_chip {
+                self.cfg.set_chip(chip);
+                self.dirty = true;
+            }
+            let multi = if self.boards.len() > 1 {
+                format!(" ({} boards connected)", self.boards.len())
+            } else {
+                String::new()
+            };
             if mismatch {
                 self.status = format!(
-                    "Probed {}: {} (mismatch with target {})",
-                    probe.port,
-                    probe.detail,
+                    "Probed {port_str}: {detail} (mismatch with target {}){multi}",
                     self.cfg.chip.as_str()
                 );
             } else {
-                self.status = format!("Probed {}: {}", probe.port, probe.detail);
+                self.status = format!("Probed {port_str}: {detail}{multi}");
             }
         } else {
-            self.board_hint = probe
-                .hint
-                .clone()
-                .or_else(|| Some(board::BOOTLOADER_HINT.to_string()));
-            self.status = format!("{}: {}", probe.port, probe.detail);
-        }
-        self.board_probe = Some(probe);
-    }
-
-    fn apply_probe_outcome(&mut self, outcome: ProbeOutcome) {
-        self.board_ports = outcome.ports;
-        match outcome.probe {
-            Some(probe) => {
-                let sync_chip = match outcome.sync {
-                    ProbeSync::Always => true,
-                    ProbeSync::IfClean => !self.dirty,
-                    ProbeSync::Never => false,
-                };
-                self.apply_probe_with_sync(probe, sync_chip);
-            }
-            None => {
-                self.board_probe = None;
-                if outcome.manual {
-                    self.board_hint = Some(format!(
-                        "No ESP32 serial port detected. {}",
-                        board::BOOTLOADER_HINT
-                    ));
-                    self.status = "No ESP32 board detected".into();
-                } else {
-                    self.board_hint = None;
-                }
-            }
+            self.board_hint = hint.or_else(|| Some(board::BOOTLOADER_HINT.to_string()));
+            self.status = format!("{port_str}: {detail}");
         }
     }
 
-    fn start_async_probe(&mut self, sync: ProbeSync, manual: bool) {
+    fn start_async_probe(&mut self, sync: ProbeSync, manual: bool, auto_identify_multi: bool) {
         if self.probing {
             return;
         }
         self.probing = true;
         if manual {
-            self.status = "Probing connected board…".into();
+            self.status = "Probing connected boards…".into();
         }
         let (tx, rx) = mpsc::channel();
         self.probe_rx = Some(rx);
         thread::spawn(move || {
-            let ports = board::detect_ports();
-            let probe = ports.first().map(|p| board::probe_board(&p.port));
+            let boards = board::probe_all_boards(auto_identify_multi);
+            let auto_identified = boards.iter().any(|b| b.identifying);
             let _ = tx.send(ProbeOutcome {
-                ports,
-                probe,
+                boards,
                 sync,
                 manual,
+                auto_identified,
             });
         });
     }
@@ -409,6 +480,7 @@ impl App {
         match self.screen {
             Screen::Main => {
                 rows.push(hdr("Target Board"));
+                rows.push(Row::Item(ItemKind::Field(Field::Board)));
                 rows.push(Row::Item(ItemKind::Field(Field::Chip)));
 
                 rows.push(hdr("Pumps"));
@@ -434,6 +506,13 @@ impl App {
                 for &owner in ConstOwner::BOARD_OWNERS {
                     rows.push(Row::Item(ItemKind::Submenu(Screen::Constants(owner))));
                 }
+            }
+            Screen::SelectBoard => {
+                rows.push(hdr("Connected Boards (press i to blink LEDs)"));
+                for i in 0..self.boards.len() {
+                    rows.push(Row::Item(ItemKind::Board(i)));
+                }
+                rows.push(Row::Item(ItemKind::Back));
             }
             Screen::Constants(owner) => {
                 rows.push(Row::Header(owner.title().to_string()));
@@ -513,6 +592,20 @@ impl App {
 
     fn value_string(&self, f: Field) -> String {
         match f {
+            Field::Board => {
+                if self.probing {
+                    "Probing…".into()
+                } else if let Some(b) = self.active_board() {
+                    let count = if self.boards.len() > 1 {
+                        format!(" ({}/{})", self.selected_board + 1, self.boards.len())
+                    } else {
+                        String::new()
+                    };
+                    format!("#{} {}{count}", b.index, b.port.port)
+                } else {
+                    "(none detected)".into()
+                }
+            }
             Field::Chip => self.cfg.chip.as_str().into(),
             Field::Dash => check(self.cfg.pumps.dash),
             Field::Omnipod5 => check(self.cfg.pumps.omnipod5),
@@ -565,6 +658,7 @@ impl App {
                         .unwrap_or_else(|| p.display().to_string())
                 })
                 .unwrap_or_else(|| "synthetic".into()),
+            Screen::SelectBoard => format!("{} connected", self.boards.len()),
             Screen::Main => String::new(),
         }
     }
@@ -601,6 +695,10 @@ impl App {
         };
         match item {
             ItemKind::Submenu(screen) => self.enter_screen(screen),
+            ItemKind::Board(idx) => {
+                self.select_board(idx);
+                self.go_back();
+            }
             ItemKind::Back => {
                 self.go_back();
             }
@@ -615,6 +713,16 @@ impl App {
                 }
             }
             ItemKind::Field(field) => match field {
+                Field::Board => {
+                    self.enter_screen(Screen::SelectBoard);
+                    if !self.boards.is_empty() && !self.identifying {
+                        let count = board::identify_boards(&mut self.boards, 20);
+                        if count > 0 {
+                            self.identifying = true;
+                            self.status = format!("Identifying {count} board(s) for 20s");
+                        }
+                    }
+                }
                 Field::Chip => {
                     let next = match self.cfg.chip {
                         Chip::Esp32S3 => Chip::Esp32C3,
@@ -713,6 +821,10 @@ impl App {
                 } else if allow_inline_edit && field.is_editable() {
                     self.editing = Some(self.edit_seed(field));
                 }
+            }
+            ItemKind::Board(idx) => {
+                self.select_board(idx);
+                self.go_back();
             }
             ItemKind::Back => {}
         }
@@ -814,10 +926,9 @@ fn draw_confirm_modal(
     match modal.action {
         ConfirmAction::FactoryReset => {
             let port_label = app
-                .board_ports
-                .first()
-                .map(|p| p.port.as_str())
-                .unwrap_or("auto-detect");
+                .active_board()
+                .map(|b| format!("#{} {}", b.index, b.port.port))
+                .unwrap_or_else(|| "auto-detect".into());
             lines.push(Line::from(format!("port: {port_label}")));
             lines.push(Line::from(format!(
                 "region: nvs ({}, {} / 24 KB)",
@@ -842,10 +953,9 @@ fn draw_confirm_modal(
             lines.push(Line::from(format!("features: {}", plan.features.join(","))));
             if modal.action == ConfirmAction::Flash {
                 let port_label = app
-                    .board_ports
-                    .first()
-                    .map(|p| p.port.as_str())
-                    .unwrap_or("auto-detect");
+                    .active_board()
+                    .map(|b| format!("#{} {}", b.index, b.port.port))
+                    .unwrap_or_else(|| "auto-detect".into());
                 lines.push(Line::from(format!("port: {port_label}")));
                 let note = match board::build_state(&app.cfg) {
                     board::BuildState::Current => "plan: flash existing ELF (NVS preserved)",
@@ -1028,6 +1138,41 @@ fn draw(frame: &mut Frame, app: &App) {
                             Span::styled(val, Style::default().fg(Color::Yellow)),
                         ])
                     }
+                    ItemKind::Board(idx) => {
+                        let b = &app.boards[idx];
+                        let marker = if idx == app.selected_board {
+                            "●"
+                        } else {
+                            " "
+                        };
+                        let status_color = match b.firmware {
+                            FirmwareStatus::EspSim { .. } => Color::Green,
+                            FirmwareStatus::Unflashed => Color::Yellow,
+                            FirmwareStatus::Unreachable => Color::Red,
+                        };
+                        let (cname, _) = b.color_info();
+                        let led_tag = if b.supports_identify() {
+                            let led_color = match cname {
+                                "Cyan" => Color::Cyan,
+                                "Green" => Color::Green,
+                                "Magenta" => Color::Magenta,
+                                "Amber" => Color::Yellow,
+                                "Red" => Color::Red,
+                                _ => Color::Cyan,
+                            };
+                            Span::styled(
+                                format!(" [{cname} · {}x]", b.index),
+                                Style::default().fg(led_color),
+                            )
+                        } else {
+                            Span::styled(" [no LED]", Style::default().fg(Color::DarkGray))
+                        };
+                        Line::from(vec![
+                            Span::raw(format!("  {marker} #{:<2} {}  ", b.index, b.port.port)),
+                            Span::styled(b.status_label(), Style::default().fg(status_color)),
+                            led_tag,
+                        ])
+                    }
                     ItemKind::Submenu(screen) => Line::from(vec![
                         Span::raw("  "),
                         Span::styled("▸ ", Style::default().fg(Color::Cyan)),
@@ -1117,25 +1262,36 @@ fn draw(frame: &mut Frame, app: &App) {
     let mut board_lines = Vec::new();
     if app.probing {
         board_lines.push(Line::from(Span::styled(
-            "Probing connected board…",
+            "Probing connected boards…",
             Style::default().fg(Color::Cyan),
         )));
-    } else if let Some(ref p) = app.board_probe {
-        let color = if p.ready { Color::Green } else { Color::Yellow };
-        board_lines.push(Line::from(Span::styled(
-            format!("{}: {}", p.port, p.detail),
-            Style::default().fg(color),
-        )));
-    } else if let Some(first) = app.board_ports.first() {
-        let tag = if first.is_espressif_usb_jtag {
-            " (USB JTAG)"
+    } else if let Some(b) = app.active_board() {
+        let color = match b.firmware {
+            FirmwareStatus::EspSim { .. } => Color::Green,
+            FirmwareStatus::Unflashed => Color::Yellow,
+            FirmwareStatus::Unreachable => Color::Red,
+        };
+        let count_tag = if app.boards.len() > 1 {
+            format!(" [{}/{}]", app.selected_board + 1, app.boards.len())
         } else {
-            ""
+            String::new()
         };
         board_lines.push(Line::from(Span::styled(
-            format!("{}{tag} — press d to probe", first.port),
-            Style::default().fg(Color::Cyan),
+            format!("#{} {}: {}{count_tag}", b.index, b.port.port, b.detail),
+            Style::default().fg(color),
         )));
+        if b.supports_identify() {
+            let (cname, _) = b.color_info();
+            let id_state = if app.identifying {
+                format!("LED: blinking {cname} ({}x) — i to stop", b.index)
+            } else {
+                format!("LED: {cname} ({}x) — press i to blink", b.index)
+            };
+            board_lines.push(Line::from(Span::styled(
+                id_state,
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
     } else {
         board_lines.push(Line::from(Span::styled(
             "No ESP32 detected — plug in USB & press d",
@@ -1339,8 +1495,8 @@ pub fn run(cfg: SimConfig, path: &Path) -> Result<()> {
     let backend = ratatui::backend::CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut app = App::with_ports(cfg, path, Vec::new());
-    app.start_async_probe(startup_sync, false);
+    let mut app = App::with_boards(cfg, path, Vec::new());
+    app.start_async_probe(startup_sync, false, true);
     let res = run_loop(&mut terminal, app);
 
     disable_raw_mode()?;
@@ -1411,7 +1567,8 @@ fn run_loop(
                 KeyCode::Right | KeyCode::Char('l') => app.edit_or_configure(false),
                 KeyCode::Char('p') => app.cycle_preset(),
                 KeyCode::Char('s') => app.save(),
-                KeyCode::Char('d') => app.start_async_probe(ProbeSync::Always, true),
+                KeyCode::Char('d') => app.start_async_probe(ProbeSync::Always, true, true),
+                KeyCode::Char('i') => app.toggle_identify(15),
                 KeyCode::Char('b') => {
                     app.open_confirm(ConfirmAction::Build);
                 }
@@ -1424,6 +1581,9 @@ fn run_loop(
                 _ => {}
             }
         }
+    }
+    if app.identifying {
+        board::stop_identify_boards(&mut app.boards);
     }
     Ok(())
 }
@@ -1451,7 +1611,7 @@ fn execute_flash(
     app: &mut App,
 ) {
     let cfg = app.cfg.clone();
-    let port = app.board_ports.first().map(|p| p.port.clone());
+    let port = app.active_board().map(|b| b.port.port.clone());
     let res = with_suspended_tui(terminal, || {
         match board::build_state(&cfg) {
             board::BuildState::Current => {}
@@ -1500,7 +1660,7 @@ fn execute_factory_reset(
     terminal: &mut Terminal<ratatui::backend::CrosstermBackend<io::Stdout>>,
     app: &mut App,
 ) {
-    let port = app.board_ports.first().map(|p| p.port.clone());
+    let port = app.active_board().map(|b| b.port.port.clone());
     let res = with_suspended_tui(terminal, || board::run_factory_reset(port.as_deref()));
     match res {
         Ok(()) => {
@@ -1540,7 +1700,10 @@ mod tests {
         let app = test_app(SimConfig::preset_all_s3());
         let rows = app.rows_for_screen();
         let expected_pairs = [
-            (hdr("Target Board"), Row::Item(ItemKind::Field(Field::Chip))),
+            (
+                hdr("Target Board"),
+                Row::Item(ItemKind::Field(Field::Board)),
+            ),
             (hdr("Pumps"), Row::Item(ItemKind::Field(Field::Dash))),
             (hdr("CGMs"), Row::Item(ItemKind::Field(Field::Dexcom))),
             (
@@ -1706,6 +1869,8 @@ mod tests {
             vec![
                 ItemKind::Const(build_consts::find("system.log_kb").unwrap()),
                 ItemKind::Const(tz_spec),
+                ItemKind::Const(build_consts::find("led.type").unwrap()),
+                ItemKind::Const(build_consts::find("led.gpio").unwrap()),
                 ItemKind::Back,
             ]
         );
@@ -1758,37 +1923,64 @@ mod tests {
         assert_eq!(app.screen, Screen::Constants(ConstOwner::Display));
     }
 
+    fn mk_board(
+        index: usize,
+        port: &str,
+        chip: Option<Chip>,
+        ready: bool,
+        firmware: FirmwareStatus,
+    ) -> ConnectedBoard {
+        ConnectedBoard {
+            index,
+            port: board::DetectedPort {
+                port: port.into(),
+                vid_pid: Some("303A:1001".into()),
+                description: "USB JTAG".into(),
+                is_espressif_usb_jtag: true,
+            },
+            chip,
+            flash_mb: Some(16),
+            mac: None,
+            ready,
+            detail: format!("{}, test", chip.map(Chip::as_str).unwrap_or("unknown")),
+            hint: (!ready).then(|| board::BOOTLOADER_HINT.to_string()),
+            firmware,
+            identifying: false,
+        }
+    }
+
     #[test]
     fn apply_probe_syncs_chip_and_sets_bootloader_hint() {
         let mut app = test_app(SimConfig::preset_all_s3());
         assert_eq!(app.cfg.chip, Chip::Esp32S3);
         assert!(!app.dirty);
 
-        app.apply_probe(BoardProbe {
-            port: "/dev/cu.usbmodem101".into(),
-            chip: Some(Chip::Esp32C3),
-            flash_mb: Some(4),
-            mac: Some("aa:bb:cc:dd:ee:ff".into()),
-            ready: true,
-            detail: "esp32c3, 4 MB flash".into(),
-            hint: None,
-        });
+        app.apply_probe_boards(
+            vec![mk_board(
+                1,
+                "/dev/cu.usbmodem101",
+                Some(Chip::Esp32C3),
+                true,
+                FirmwareStatus::Unflashed,
+            )],
+            ProbeSync::Always,
+        );
         assert_eq!(app.cfg.chip, Chip::Esp32C3);
         assert!(app.dirty);
         assert!(app.board_hint.is_none());
 
-        app.apply_probe(BoardProbe {
-            port: "/dev/cu.usbmodem101".into(),
-            chip: None,
-            flash_mb: None,
-            mac: None,
-            ready: false,
-            detail: "Not ready to flash".into(),
-            hint: None,
-        });
+        app.apply_probe_boards(
+            vec![mk_board(
+                1,
+                "/dev/cu.usbmodem101",
+                None,
+                false,
+                FirmwareStatus::Unreachable,
+            )],
+            ProbeSync::Always,
+        );
         let hint = app.board_hint.as_deref().unwrap_or("");
         assert!(hint.contains("Hold BOOT"));
-        assert!(app.status.contains("Not ready to flash"));
     }
 
     #[test]
@@ -1966,15 +2158,21 @@ mod tests {
     #[test]
     fn chip_mismatch_warns_allows_build_and_blocks_flash() {
         let mut app = test_app(SimConfig::preset_all_s3());
-        app.apply_probe(BoardProbe {
-            port: "/dev/cu.usbmodem101".into(),
-            chip: Some(Chip::Esp32S3),
-            flash_mb: Some(16),
-            mac: None,
-            ready: true,
-            detail: "esp32s3, 16 MB flash".into(),
-            hint: None,
-        });
+        app.apply_probe_boards(
+            vec![mk_board(
+                1,
+                "/dev/cu.usbmodem101",
+                Some(Chip::Esp32S3),
+                true,
+                FirmwareStatus::EspSim {
+                    version: "0.1.0".into(),
+                    pump: Some("Dana-i".into()),
+                    ip: Some("192.168.3.57".into()),
+                    supports_identify: true,
+                },
+            )],
+            ProbeSync::Always,
+        );
         assert!(app.chip_mismatch_warning().is_none());
 
         // Swapping target chip and building stay unlocked, but flashing is blocked.
@@ -2004,14 +2202,14 @@ mod tests {
 
     #[test]
     fn async_probe_poll_and_sync_modes() {
-        let sample_probe = |chip: Chip| BoardProbe {
-            port: "/dev/cu.usbmodem101".into(),
-            chip: Some(chip),
-            flash_mb: Some(4),
-            mac: None,
-            ready: true,
-            detail: format!("{}, 4 MB flash", chip.as_str()),
-            hint: None,
+        let one = |chip: Chip| {
+            vec![mk_board(
+                1,
+                "/dev/cu.usbmodem101",
+                Some(chip),
+                true,
+                FirmwareStatus::Unflashed,
+            )]
         };
 
         // ProbeSync::Never keeps the loaded chip and surfaces a mismatch warning.
@@ -2020,10 +2218,10 @@ mod tests {
         app.probing = true;
         app.probe_rx = Some(rx);
         tx.send(ProbeOutcome {
-            ports: Vec::new(),
-            probe: Some(sample_probe(Chip::Esp32C3)),
+            boards: one(Chip::Esp32C3),
             sync: ProbeSync::Never,
             manual: false,
+            auto_identified: false,
         })
         .unwrap();
         assert!(app.poll_probe());
@@ -2035,33 +2233,62 @@ mod tests {
         // ProbeSync::IfClean skips syncing when dirty, syncs when clean.
         let mut dirty_app = test_app(SimConfig::preset_all_s3());
         dirty_app.dirty = true;
-        dirty_app.apply_probe_outcome(ProbeOutcome {
-            ports: Vec::new(),
-            probe: Some(sample_probe(Chip::Esp32C3)),
-            sync: ProbeSync::IfClean,
-            manual: false,
-        });
+        dirty_app.apply_probe_boards(one(Chip::Esp32C3), ProbeSync::IfClean);
         assert_eq!(dirty_app.cfg.chip, Chip::Esp32S3);
         assert!(dirty_app.chip_mismatch_warning().is_some());
 
         let mut clean_app = test_app(SimConfig::preset_all_s3());
-        clean_app.apply_probe_outcome(ProbeOutcome {
-            ports: Vec::new(),
-            probe: Some(sample_probe(Chip::Esp32C3)),
-            sync: ProbeSync::IfClean,
-            manual: false,
-        });
+        clean_app.apply_probe_boards(one(Chip::Esp32C3), ProbeSync::IfClean);
         assert_eq!(clean_app.cfg.chip, Chip::Esp32C3);
         assert!(clean_app.chip_mismatch_warning().is_none());
 
         // ProbeSync::Always syncs even when dirty.
-        dirty_app.apply_probe_outcome(ProbeOutcome {
-            ports: Vec::new(),
-            probe: Some(sample_probe(Chip::Esp32C3)),
-            sync: ProbeSync::Always,
-            manual: true,
-        });
+        dirty_app.apply_probe_boards(one(Chip::Esp32C3), ProbeSync::Always);
         assert_eq!(dirty_app.cfg.chip, Chip::Esp32C3);
         assert!(dirty_app.chip_mismatch_warning().is_none());
+    }
+
+    #[test]
+    fn multi_board_selection_preserves_port_and_checks_chip_per_board() {
+        let b1 = mk_board(
+            1,
+            "/dev/cu.usbmodem101",
+            Some(Chip::Esp32S3),
+            true,
+            FirmwareStatus::EspSim {
+                version: "0.1.0".into(),
+                pump: Some("Dana-i".into()),
+                ip: None,
+                supports_identify: true,
+            },
+        );
+        let b2 = mk_board(
+            2,
+            "/dev/cu.usbmodem201",
+            Some(Chip::Esp32C3),
+            true,
+            FirmwareStatus::Unflashed,
+        );
+        assert!(b1.status_label().contains("ESP-Sim"));
+        assert!(b2.status_label().contains("Unflashed"));
+        assert!(b1.supports_identify());
+        assert!(!b2.supports_identify());
+
+        let mut app = test_app(SimConfig::preset_all_s3());
+        app.apply_probe_boards(vec![b1.clone(), b2.clone()], ProbeSync::Never);
+        assert_eq!(app.selected_board, 0);
+        assert!(app.open_confirm(ConfirmAction::Flash));
+        app.handle_confirm_key(KeyCode::Esc);
+
+        // Selecting board #2 (C3) while targeting S3 blocks Flash.
+        app.select_board(1);
+        assert_eq!(app.active_board().unwrap().port.port, "/dev/cu.usbmodem201");
+        assert!(app.chip_mismatch_warning().is_some());
+        assert!(!app.open_confirm(ConfirmAction::Flash));
+
+        // Re-probe preserves selection by port path even if ordering changes.
+        app.apply_probe_boards(vec![b2, b1], ProbeSync::Never);
+        assert_eq!(app.selected_board, 0);
+        assert_eq!(app.active_board().unwrap().port.port, "/dev/cu.usbmodem201");
     }
 }

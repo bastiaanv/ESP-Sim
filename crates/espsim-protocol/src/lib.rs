@@ -166,6 +166,7 @@ pub enum CommandRoute {
     SettingsPump,
     DeviceSettingsGet,
     DeviceSettingsSet,
+    BoardIdentify,
     TzGet,
     TzSet,
     LogRead,
@@ -198,6 +199,7 @@ impl CommandRoute {
             "settings.pump" => Self::SettingsPump,
             "device.settings.get" => Self::DeviceSettingsGet,
             "device.settings.set" => Self::DeviceSettingsSet,
+            "board.identify" => Self::BoardIdentify,
             "tz.get" => Self::TzGet,
             "tz.set" => Self::TzSet,
             "log" => Self::LogRead,
@@ -230,6 +232,7 @@ impl CommandRoute {
             ("POST", "/settings/pump") => Self::SettingsPump,
             ("GET", "/device/settings") => Self::DeviceSettingsGet,
             ("POST", "/device/settings") => Self::DeviceSettingsSet,
+            ("POST", "/identify") => Self::BoardIdentify,
             ("GET", "/tz") => Self::TzGet,
             ("POST", "/tz") => Self::TzSet,
             ("GET", "/log") => Self::LogRead,
@@ -263,6 +266,7 @@ impl CommandRoute {
             "settings.pump",
             "device.settings.get",
             "device.settings.set",
+            "board.identify",
             "wifi.set",
             "tz.get",
             "tz.set",
@@ -492,6 +496,14 @@ mod tests {
         assert_eq!(
             CommandRoute::from_http("POST", "/device/settings"),
             CommandRoute::DeviceSettingsSet
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/identify"),
+            CommandRoute::from_usb_cmd("board.identify")
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/identify"),
+            CommandRoute::BoardIdentify
         );
         assert_eq!(
             CommandRoute::from_http("GET", "/nope"),

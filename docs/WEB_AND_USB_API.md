@@ -35,6 +35,7 @@ All HTML pages are assembled from modular per-device partials in `firmware/web/`
 | `/settings/reboot` | `POST` | Flush Medtrum and Dana-i state and reboot |
 | `/settings/pump` | `POST` | Same as `POST /ypso` (including `pumpSelect`) |
 | `/device/settings` | `GET`, `POST` | Declarative runtime settings schema + current values for the active device, and atomic single/batch updates |
+| `/identify` | `POST` | Blink onboard LED (and OLED `ID #N` banner) to visually identify the board (`blinks`, `duration_s`, `color`, `brightness`) |
 | `/tz` | `GET`, `POST` | Read or update POSIX `TZ` string (stored in NVS; YpsoPump clock follows) |
 | `/ypsohistory` | `GET` | YpsoPump event log (newest first, plain text) |
 | `/log` | `GET` | Circular RAM log (`?since=N`; `X-Log-Next` header gives next offset) |
@@ -94,7 +95,7 @@ Each request echoes its `id`:
 
 ### Supported USB commands
 
-`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `dana.status`, `dana.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `device.settings.get`, `device.settings.set`, `tz.get`, `tz.set`, `log`.
+`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `dana.status`, `dana.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `device.settings.get`, `device.settings.set`, `board.identify`, `tz.get`, `tz.set`, `log`.
 
 ### Transport Notes for Scripts & Agents
 
@@ -137,6 +138,10 @@ def rpc(ser, req_id, cmd, params=None, timeout=6.0):
 
 All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (on USB, pass it as `"params"`).
 
+- **Board identification** (`POST /identify` or USB `board.identify`):
+  - `{"blinks": 1..=10, "duration_s": 1..=60, "color": "#00B4FF", "brightness": 1..=100}` (`duration_s` defaults to `15`, `brightness` defaults to `40`, `color` defaults to the index palette or accepts `#RRGGBB` / `cyan` / `green` / `magenta` / `amber` / `red` / `blue` / `white`).
+  - `{"blinks": 0}` stops blinking immediately and turns the LED off.
+  - On ESP32-S3 with `ESPSIM_LED_TYPE=auto`, pulses XIAO ESP32-S3 active-low GPIO 21 and DevKitC-1 WS2812 GPIO 48 & 38 (RMT). On ESP32-C3, pulses active-low GPIO 8. Boards with `display` also show `ID #N` on OLED line 1 while active.
 - **Declarative Device Settings** (`GET`/`POST /device/settings` or USB `device.settings.get`/`device.settings.set`):
   - `GET` returns `{"device":"<slug>","settings":[...]}`. When `No pump` is active, `"device":"none"` and `"settings":[]` are returned. All compiled pumps expose declarative settings:
     - **Omnipod DASH / O5** (`"pod"`): `reservoir`, `active_minutes`, `alerts`, `fault`, `crash_next`.

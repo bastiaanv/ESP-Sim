@@ -8,6 +8,7 @@ mod budget;
 mod codegen;
 mod config;
 mod tui;
+mod usb_client;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -160,12 +161,30 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Detect connected ESP32 serial ports (and optionally probe chip/flash/bootloader)
+    /// Detect connected ESP32 serial ports (and optionally probe chip/flash/firmware)
     Detect {
         #[arg(long)]
         probe: bool,
+        /// Trigger LED color + blink identification on running ESP-Sim boards
+        #[arg(long)]
+        identify: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// Blink LEDs on running ESP-Sim boards to identify them visually
+    Identify {
+        /// Specific serial port (omit to blink all connected ESP-Sim boards)
+        #[arg(long)]
+        port: Option<String>,
+        /// Rapid blink count (0 stops blinking, 1..=10 blinks)
+        #[arg(long)]
+        blinks: Option<u8>,
+        /// Optional RGB hex color (#RRGGBB) or name (cyan, green, magenta, amber, red)
+        #[arg(long)]
+        color: Option<String>,
+        /// Auto-stop timeout in seconds (1..=60)
+        #[arg(long, default_value_t = 15)]
+        duration_s: u8,
     },
     /// Build firmware using the saved configuration
     Build {
@@ -447,38 +466,113 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Commands::Detect { probe, json }) => {
-            let ports = board::detect_ports();
-            let probed = if probe {
-                ports.first().map(|p| board::probe_board(&p.port))
-            } else {
-                None
-            };
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "ports": ports,
-                        "probe": probed,
-                    }))?
-                );
-            } else if ports.is_empty() {
-                println!("No ESP32 serial ports found.");
-                println!("Hint: {}", board::BOOTLOADER_HINT);
-            } else {
-                for p in &ports {
-                    let tag = if p.is_espressif_usb_jtag {
-                        " [USB Serial/JTAG]"
-                    } else {
-                        ""
-                    };
-                    println!("{}  {}{tag}", p.port, p.description);
+        Some(Commands::Detect {
+            probe,
+            identify,
+            json,
+        }) => {
+            if probe || identify {
+                let mut boards = board::probe_all_boards(false);
+                if identify {
+                    board::identify_boards(&mut boards, 15);
                 }
-                if let Some(info) = probed {
-                    println!("Probe {}: {}", info.port, info.detail);
-                    if let Some(hint) = info.hint {
-                        println!("Hint: {hint}");
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "boards": boards,
+                        }))?
+                    );
+                } else if boards.is_empty() {
+                    println!("No ESP32 serial ports found.");
+                    println!("Hint: {}", board::BOOTLOADER_HINT);
+                } else {
+                    for b in &boards {
+                        let (cname, chex) = b.color_info();
+                        let id_tag = if b.identifying {
+                            format!(" [blinking {cname} {chex} · {}x]", b.index)
+                        } else if b.supports_identify() {
+                            format!(" [{cname} · {}x ready]", b.index)
+                        } else {
+                            " [no LED]".to_string()
+                        };
+                        println!("#{:<2} {:<22} {}{id_tag}", b.index, b.port.port, b.detail);
+                        if let Some(ref hint) = b.hint {
+                            println!("    Hint: {hint}");
+                        }
                     }
+                }
+            } else {
+                let ports = board::detect_ports();
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "ports": ports,
+                        }))?
+                    );
+                } else if ports.is_empty() {
+                    println!("No ESP32 serial ports found.");
+                    println!("Hint: {}", board::BOOTLOADER_HINT);
+                } else {
+                    for (i, p) in ports.iter().enumerate() {
+                        let tag = if p.is_espressif_usb_jtag {
+                            " [USB Serial/JTAG]"
+                        } else {
+                            ""
+                        };
+                        println!("#{:<2} {:<22} {}{tag}", i + 1, p.port, p.description);
+                    }
+                }
+            }
+            Ok(())
+        }
+        Some(Commands::Identify {
+            port,
+            blinks,
+            color,
+            duration_s,
+        }) => {
+            if let Some(p) = port {
+                let n = blinks.unwrap_or(1);
+                let ok = usb_client::send_identify(&p, n, duration_s, color.as_deref());
+                if !ok {
+                    bail!("board on {p} did not accept board.identify (is ESP-Sim with usb-control running?)");
+                }
+                if n == 0 {
+                    println!("Stopped identify LED on {p}.");
+                } else {
+                    println!("Identifying {p} ({n} blink(s) for {duration_s}s).");
+                }
+                return Ok(());
+            }
+            let mut boards = board::probe_all_boards(false);
+            if boards.is_empty() {
+                bail!("no ESP32 serial port detected");
+            }
+            if blinks == Some(0) {
+                board::stop_identify_boards(&mut boards);
+                println!("Stopped identify LEDs on connected boards.");
+            } else {
+                let count = board::identify_boards(&mut boards, duration_s);
+                for b in &boards {
+                    let (cname, chex) = b.color_info();
+                    if b.identifying {
+                        println!(
+                            "#{:<2} {:<22} blinking {cname} ({chex}) · {} blink(s) for {duration_s}s",
+                            b.index, b.port.port, b.index
+                        );
+                    } else {
+                        println!(
+                            "#{:<2} {:<22} {} (no LED identify)",
+                            b.index,
+                            b.port.port,
+                            b.status_label()
+                        );
+                    }
+                }
+                if count == 0 {
+                    bail!("no connected board supports board.identify");
                 }
             }
             Ok(())

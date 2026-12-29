@@ -48,6 +48,11 @@ pub const ESPSIM_BUILD_EPOCH: i64 = match const_parse_i64(env!("ESPSIM_BUILD_EPO
     Some(v) => v,
     None => 1_767_225_600,
 };
+pub const ESPSIM_LED_TYPE: &str = env!("ESPSIM_LED_TYPE");
+pub const ESPSIM_LED_GPIO: i32 = match const_parse_i64(env!("ESPSIM_LED_GPIO")) {
+    Some(v) => v as i32,
+    None => -1,
+};
 
 pub const PUMP_POD: u8 = 0;
 pub const PUMP_YPSO: u8 = 1;
@@ -75,10 +80,24 @@ const fn const_parse_usize(s: &str) -> Option<usize> {
 }
 
 const fn const_parse_i64(s: &str) -> Option<i64> {
-    match const_parse_usize(s) {
-        Some(v) => Some(v as i64),
-        None => None,
+    let b = s.as_bytes();
+    if b.is_empty() {
+        return None;
     }
+    let (neg, mut i) = if b[0] == b'-' { (true, 1) } else { (false, 0) };
+    if i >= b.len() {
+        return None;
+    }
+    let mut acc = 0i64;
+    while i < b.len() {
+        let c = b[i];
+        if c < b'0' || c > b'9' {
+            return None;
+        }
+        acc = acc * 10 + (c - b'0') as i64;
+        i += 1;
+    }
+    Some(if neg { -acc } else { acc })
 }
 
 pub const fn active_chip() -> Chip {

@@ -11,7 +11,7 @@ Use this skill to discover, drive, inspect, or flash a connected ESP-Sim board (
 
 ## 1. Discover the Board & Capabilities
 
-- **USB Serial/JTAG (`115200 8N1`):** run `espflash list-ports` and look for Espressif VID:PID `303A:1001` (`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM*` on Linux).
+- **USB Serial/JTAG (`115200 8N1`):** run `cargo run -p espsim-config -- detect --probe --identify` (probes all connected boards non-invasively as `ESP-Sim` vs `Unflashed` and blinks LEDs) or `espflash list-ports` and look for Espressif VID:PID `303A:1001` (`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM*` on Linux).
 - **HTTP:** use the board's LAN IP (printed on serial at boot) or `http://192.168.4.1` when the board is in SoftAP mode.
 - **Always query capabilities first:**
   - USB: send `{"id":1,"cmd":"hello"}\n` — returns `capabilities` (`chip`, `pumps`, `cgms`, `virtual_person`, `display`, `usb_control`, `air_replay`, `firmware_version`) and the exact `commands` list.
@@ -61,8 +61,10 @@ def rpc(ser, req_id, cmd, params=None, timeout=6.0):
 
 ### Command Naming
 - Switch active pump: `settings.pump` / `POST /settings/pump` with `{"command":"pumpSelect","pump":<id>, ...}`.
-- Read/control devices via `<dev>.status` / `<dev>.command` (USB) or `GET`/`POST` HTTP routes (`pod`, `ypso`, `patch`, `tandem`, `cgm`, or any additional pump reported in `hello.commands`).
-- See `docs/WEB_AND_USB_API.md` in the ESP-Sim repository for full payload shapes and ranges.
+- Read/control devices via `<dev>.status` / `<dev>.command` (USB) or `GET`/`POST` HTTP routes (`pod`, `ypso`, `patch`, `tandem`, `dana`, `cgm`, or any additional pump reported in `hello.commands`).
+- Declarative runtime settings: `device.settings.get` / `device.settings.set` (`GET`/`POST /device/settings`; 2048 B HTTP POST body cap).
+- Identify a board visually: `board.identify` / `POST /identify` with `{"blinks": 1..=10, "color": "#00B4FF", "duration_s": 15}` (`blinks: 0` stops).
+- See `docs/PROTOCOL.md` and `docs/WEB_AND_USB_API.md` in the ESP-Sim repository for full payload shapes and ranges.
 
 ## 3. BLE Coexistence Constraint
 

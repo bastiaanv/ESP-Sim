@@ -566,6 +566,7 @@ pub fn start() {
         post,
         Some(route_dispatch_handler),
     );
+    reg(server, c"/identify", post, Some(route_dispatch_handler));
     reg(server, c"/wifi", post, Some(route_dispatch_handler));
     reg(server, c"/tz", get, Some(route_dispatch_handler));
     reg(server, c"/tz", post, Some(route_dispatch_handler));

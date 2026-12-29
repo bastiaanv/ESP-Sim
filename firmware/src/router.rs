@@ -365,6 +365,10 @@ pub fn handle_route(route: CommandRoute, body: &str, query: Option<RouteQuery>) 
                 Err(e) => err(400, e),
             }
         }
+        CommandRoute::BoardIdentify => match crate::identify::command(body) {
+            Ok(s) => RouteResponse::Json(s),
+            Err(e) => err(400, e),
+        },
         CommandRoute::TzGet => RouteResponse::Json(tz_json()),
         CommandRoute::TzSet => {
             let Some(v) = json_util::parse_json_obj(body) else {

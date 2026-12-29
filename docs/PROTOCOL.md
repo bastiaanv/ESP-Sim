@@ -74,6 +74,8 @@ Because `firmware/build.rs` iterates `build_consts::ALL` and calls `emit_env(spe
 | `ESPSIM_WIFI_JOIN_TIMEOUT` | `wifi.join_timeout_s` | `BoardWifi` | `int(15..=600 s)` | `60` | `60` | Seconds to wait for saved Wi-Fi before falling back to SoftAP |
 | `ESPSIM_LOG_KB` | `system.log_kb` | `BoardSystem` | `int(4..=64 KB)` | `32` | `16` | Circular RAM log buffer size exposed at `GET /log` |
 | `ESPSIM_TZ` | `system.tz` | `BoardSystem` | `text(1..=63)` | `UTC0` | `UTC0` | Default POSIX timezone string compiled into the firmware |
+| `ESPSIM_LED_TYPE` | `led.type` | `BoardSystem` | `enum(auto\|ws2812\|gpio\|gpio_inv\|none)` | `auto` | `auto` | Identify LED driver (`auto`: XIAO GPIO 21 + DevKitC WS2812 GPIO 48 & 38 on S3, GPIO 8 on C3) |
+| `ESPSIM_LED_GPIO` | `led.gpio` | `BoardSystem` | `int(-1..=48 GPIO)` | `-1` | `-1` | GPIO pin override for identify LED (`-1` uses `auto` defaults) |
 
 `firmware/build.rs` also emits `ESPSIM_BUILD_EPOCH` automatically from the build host Unix clock.
 
@@ -83,17 +85,19 @@ Because `firmware/build.rs` iterates `build_consts::ALL` and calls `emit_env(spe
   - `espsim-config list-constants [--json]` prints all entries from `build_consts::ALL`.
   - `espsim-config configure ... --const KEY=VALUE` overrides any registered constant by dotted key or `ESPSIM_*` name (legacy flags such as `--dana-*`, `--medtrum-model`, and `--tandem-history` remain supported).
   - `espsim-config print-features espsim.toml --json` outputs the resolved Cargo feature flags and `env` map.
-- **`espsim.toml` storage:** The 14 built-in constants map to the existing typed fields in `BoardConfig` / `FeaturesConfig` for backwards compatibility. Any additional constants added to `build_consts::ALL` are stored automatically in the optional `[constants]` TOML table (omitted when empty).
+- **`espsim.toml` storage:** The 14 original constants map to the existing typed fields in `BoardConfig` / `FeaturesConfig` for backwards compatibility. Additional constants (`led.type`, `led.gpio`, and any new entries added to `build_consts::ALL`) are stored automatically in the optional `[constants]` TOML table (omitted when empty).
+- **Multi-board discovery & identify:** `espsim-config detect --probe [--identify]` probes every connected serial port in parallel using a non-invasive USB JSON-Lines `hello` first (no DTR/RTS reset), classifying each board as `ESP-Sim`, `Unflashed`, or `Unreachable` and falling back to `esptool.py` / `espflash` when USB control does not respond. `espsim-config identify [--port <PORT>] [--blinks N] [--color #RRGGBB]` blinks LEDs on demand.
 - **Codegen (`codegen::build_plan`):** Iterates `build_consts::ALL` and populates `env` (skipping `ConstOwner::Display` when `features.display` is `false`).
 - **TUI (`tui.rs`):**
   - Renders `[e] Configure` inline on every checked/enabled configurable device row; pressing `e` opens `Screen::Constants(owner)` (or `Screen::ConfigureCaresensAir` for the replay path).
+  - **Device** row under **Target Board** opens **Select Connected Board** (`Screen::SelectBoard`) when multiple boards are plugged in, showing `ESP-Sim` vs `Unflashed` badges and LED blink/color cues (`#1` Cyan 1×, `#2` Green 2×, `#3` Magenta 3×, `#4` Amber 4×, `#5` Red 5×). Pressing `i` toggles LED identification across all capable boards.
   - **Board Configuration** always exposes `Wi-Fi Settings` and `System Settings`.
   - Selecting a constant displays its `env:` name, dotted `key`, S3/C3 `default`, `type` bounds, and `description` in the **Setting** pane.
-  - Launches an asynchronous board probe on startup (non-blocking) and on `d`:
+  - Launches an asynchronous multi-board probe on startup (non-blocking, auto-blinks when 2+ boards are connected) and on `d`:
     - Existing `espsim.toml` on launch: keeps saved target chip (`ProbeSync::Never`) and warns on mismatch.
     - No `espsim.toml` on launch: auto-syncs chip if still unmodified (`ProbeSync::IfClean`).
-    - Pressing `d`: re-probes and syncs to the connected board (`ProbeSync::Always`).
-  - When the probed chip mismatches the selected target, the target selector and **Build** (`b`) remain unlocked, while **Flash** (`f`) is blocked until the target matches or the board is re-probed.
+    - Pressing `d`: re-probes and syncs to the selected board (`ProbeSync::Always`).
+  - When the selected board's chip mismatches the target, the target selector and **Build** (`b`) remain unlocked, while **Flash** (`f`) is blocked until the target matches or the board is re-probed.
 
 ---
 
@@ -153,6 +157,7 @@ Every HTTP API endpoint and USB command resolves to a single `CommandRoute` hand
 | `SettingsPump` | `POST /settings/pump` | `settings.pump` | 512 B cap; switches active pump (`pumpSelect`) |
 | `DeviceSettingsGet` | `GET /device/settings` | `device.settings.get` | Returns `DeviceSettingsReport` |
 | `DeviceSettingsSet` | `POST /device/settings` | `device.settings.set` | **2048 B** HTTP body cap; atomic single or batch patch |
+| `BoardIdentify` | `POST /identify` | `board.identify` | 512 B cap; LED color/blink pattern + OLED `ID #N` banner |
 | `TzGet` | `GET /tz` | `tz.get` | Current POSIX `TZ` string |
 | `TzSet` | `POST /tz` | `tz.set` | 512 B cap; updates `TZ` in NVS |
 | `LogRead` | `GET /log` | `log` | Query `?since=N`; HTTP sets `X-Log-Next` header |

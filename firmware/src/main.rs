@@ -12,6 +12,7 @@ mod dana_app;
 mod display;
 mod dns;
 mod http;
+mod identify;
 mod json_util;
 mod medtrum_app;
 mod pod_app;
