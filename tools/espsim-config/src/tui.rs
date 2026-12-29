@@ -474,8 +474,8 @@ impl App {
             .then(|| (Screen::Constants(owner), self.cfg.is_owner_enabled(owner)))
     }
 
-    fn show_configure_hint(&self, f: Field, is_selected: bool) -> bool {
-        is_selected && matches!(self.configurable_submenu(f), Some((_, true)))
+    fn show_configure_hint(&self, f: Field) -> bool {
+        matches!(self.configurable_submenu(f), Some((_, true)))
     }
 
     fn activate(&mut self) {
@@ -865,10 +865,15 @@ fn draw(frame: &mut Frame, app: &App) {
                             ),
                             Span::raw(format!("{:<24}", field.label())),
                         ];
-                        if app.show_configure_hint(field, is_selected) {
+                        if app.show_configure_hint(field) {
+                            let hint_color = if is_selected {
+                                Color::Cyan
+                            } else {
+                                Color::DarkGray
+                            };
                             spans.push(Span::styled(
                                 " [e] Configure",
-                                Style::default().fg(Color::Cyan),
+                                Style::default().fg(hint_color),
                             ));
                         } else if field == Field::VirtualPerson && !app.cfg.cgms.any() {
                             spans.push(Span::styled(
@@ -1409,7 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn device_configuration_uses_hover_configure_only() {
+    fn device_configuration_shows_inline_configure_for_enabled_devices() {
         let mut cfg = SimConfig::preset_all_s3();
         cfg.pumps = PumpsConfig::none();
         cfg.cgms = CgmsConfig {
@@ -1443,9 +1448,9 @@ mod tests {
                 ConstOwner::Display
             ))))
         );
-        assert!(!app.show_configure_hint(Field::Dana, true));
-        assert!(!app.show_configure_hint(Field::CaresensAir, true));
-        assert!(!app.show_configure_hint(Field::Display, true));
+        assert!(!app.show_configure_hint(Field::Dana));
+        assert!(!app.show_configure_hint(Field::CaresensAir));
+        assert!(!app.show_configure_hint(Field::Display));
 
         let app = test_app(SimConfig::preset_all_s3());
         let rows = app.rows_for_screen();
@@ -1455,16 +1460,12 @@ mod tests {
                 ConstOwner::PumpDana
             ))))
         );
-        // Hint is only shown for the currently selected enabled configurable row.
-        assert!(!app.show_configure_hint(Field::Dana, false));
-        assert!(app.show_configure_hint(Field::Dana, true));
-        assert!(!app.show_configure_hint(Field::Medtrum, false));
-        assert!(app.show_configure_hint(Field::Medtrum, true));
-        assert!(!app.show_configure_hint(Field::Tandem, false));
-        assert!(app.show_configure_hint(Field::Tandem, true));
-        assert!(!app.show_configure_hint(Field::CaresensAir, false));
-        assert!(app.show_configure_hint(Field::CaresensAir, true));
-        assert!(!app.show_configure_hint(Field::Display, true));
+        // Hint is shown for every checked/enabled configurable row.
+        assert!(app.show_configure_hint(Field::Dana));
+        assert!(app.show_configure_hint(Field::Medtrum));
+        assert!(app.show_configure_hint(Field::Tandem));
+        assert!(app.show_configure_hint(Field::CaresensAir));
+        assert!(!app.show_configure_hint(Field::Display));
     }
 
     #[test]
@@ -1588,7 +1589,7 @@ mod tests {
             app.configurable_submenu(Field::Display),
             Some((Screen::Constants(ConstOwner::Display), false))
         );
-        assert!(!app.show_configure_hint(Field::Display, true));
+        assert!(!app.show_configure_hint(Field::Display));
 
         select_item(&mut app, ItemKind::Field(Field::Chip));
         app.activate();
@@ -1598,7 +1599,7 @@ mod tests {
             app.configurable_submenu(Field::Display),
             Some((Screen::Constants(ConstOwner::Display), true))
         );
-        assert!(app.show_configure_hint(Field::Display, true));
+        assert!(app.show_configure_hint(Field::Display));
         assert_eq!(
             app.submenu_summary(Screen::Constants(ConstOwner::Display)),
             "5, 6"
