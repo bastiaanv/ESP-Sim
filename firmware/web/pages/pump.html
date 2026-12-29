@@ -19,10 +19,11 @@
   .toast.bad { background:var(--bad); color:#fff; }
   #podPanel, #ypsoPanel, #medtrumPanel, #tandemPanel, #danaPanel { display:grid; gap:16px; }
   @media (min-width:900px) {
-    #podPanel, #ypsoPanel, #medtrumPanel, #tandemPanel, #danaPanel { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
-    #podPanel > header, #ypsoPanel > header, #medtrumPanel > header, #tandemPanel > header, #danaPanel > header,
+    #podPanel, #ypsoPanel, #medtrumPanel, #tandemPanel, #danaPanel { display:block; columns:2; column-gap:16px; }
+    #podPanel > header, #ypsoPanel > header, #medtrumPanel > header, #tandemPanel > header, #danaPanel > header { column-span:all; margin-bottom:16px; }
+    #podPanel > .card, #ypsoPanel > .card, #medtrumPanel > .card, #tandemPanel > .card, #danaPanel > .card { break-inside:avoid; -webkit-column-break-inside:avoid; margin-bottom:16px; }
     #podPanel > .muted, #ypsoPanel > .muted, #medtrumPanel > .muted, #tandemPanel > .muted, #danaPanel > .muted,
-    section[aria-labelledby="mh-hist"], section[aria-labelledby="ph-comms"] { grid-column:1 / -1; }
+    section[aria-labelledby="mh-hist"], section[aria-labelledby="ph-comms"] { column-span:all; }
   }
 {{PUMP_EXTRA_CSS}}
 </style>

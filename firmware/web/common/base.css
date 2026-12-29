@@ -25,6 +25,8 @@ label { display:block; font-size:13px; color:var(--mut); margin:10px 0 4px; }
 input[type=number], input[type=text], input:not([type]), input[type=password], select { width:100%; padding:8px; background:#14161a; border:1px solid var(--line); border-radius:7px; color:var(--fg); font-size:15px; }
 .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
 .row > div { flex:1; min-width:140px; }
+.row > div[style*="flex:0"], .row > .btn-group { flex:0 0 auto !important; min-width:0; }
+.row > .btn-group { display:flex; gap:8px; flex-wrap:wrap; }
 .actions { margin-top:14px; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
 button { padding:9px 14px; background:#2b2f37; color:var(--fg); border:1px solid var(--line); border-radius:7px; font-size:14px; cursor:pointer; }
 button:hover { border-color:var(--accent); }

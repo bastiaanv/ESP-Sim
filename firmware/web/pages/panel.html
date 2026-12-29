@@ -17,7 +17,9 @@
   @media (min-width:900px) {
     main { grid-template-columns:repeat(2,minmax(0,1fr)); }
     section[aria-labelledby="h-overview"], section[aria-labelledby="h-cgm-sim"], #msg, #cmsg { grid-column:1 / -1; }
-    .ov-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    section[aria-labelledby="h-firmware"]:has(+ #commsCard[hidden]),
+    section[aria-labelledby="h-firmware"]:not(:has(+ #commsCard)) { grid-column:1 / -1; }
+    .ov-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
   }
   body.cgm-page .page-home { display:none !important; }
   body:not(.cgm-page) .page-cgm { display:none !important; }

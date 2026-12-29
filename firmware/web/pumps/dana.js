@@ -18,12 +18,21 @@ let edited = {}, last = {};
 ['resIn','batIn','maxBolusIn','maxDailyIn','maxBasalIn'].forEach(id=>$(id).oninput=()=>edited[id]=true);
 const u = (v, d)=>(+v).toFixed(d == null ? 2 : d);
 const alarmName = c=>ALARMS[c] ? ALARMS[c]+' ('+c+')' : 'code '+c;
-const formatClock = secs=>new Date(secs * 1000).toISOString().replace('T',' ').slice(0,19) + ' UTC';
+const pad2 = n=>String(n).padStart(2,'0');
+function formatLocalTime(ms){
+  const d = new Date(ms);
+  return pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
+}
+function formatLocal(ms){
+  const d = new Date(ms);
+  return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())+' '+formatLocalTime(ms);
+}
 function formatOffset(sec){
-  if(!sec) return 'in sync';
+  if(!sec) return '0 s';
   const sign = sec > 0 ? '+' : '−';
   const abs = Math.abs(sec);
   const m = Math.floor(abs / 60), s = abs % 60;
+  if(m === 0) return sign+s+' s';
   return s === 0 ? sign+m+' min' : sign+m+' min '+s+' s';
 }
 
@@ -68,16 +77,31 @@ function show(p){
   $('daily').textContent = u(p.dailyTotal, 2)+' / '+u(p.maxDaily, 2)+' U'+(p.dailyMaxReached ? ' (max reached)' : '');
   $('battery').textContent = p.battery+' %';
   $('alarm').textContent = p.alarm != null ? alarmName(p.alarm) : 'none';
+  const pcMs = Date.now();
+  $('pcClock').textContent = formatLocal(pcMs);
   if(p.pumpTime != null){
-    const off = p.clockOffsetSec || 0;
-    const offText = formatOffset(off);
-    $('clock').textContent = formatClock(p.pumpTime) + (off ? ' ('+offText+')' : '');
-    chip($('clockChip'), off ? 'desynced' : 'in sync', off ? 'warn' : 'ok');
-    $('clockDelta').textContent = off ? offText : 'matches board time';
+    const pumpMs = p.pumpTime * 1000;
+    const pcSec = Math.floor(pcMs / 1000);
+    const diffSec = Math.round(p.pumpTime - pcSec);
+    const offSec = p.clockOffsetSec || 0;
+    $('clockTime').textContent = formatLocalTime(pumpMs);
+    $('clockFull').textContent = formatLocal(pumpMs);
+    $('clock').textContent = formatLocal(pumpMs) + (Math.abs(diffSec) > 2 ? ' ('+formatOffset(diffSec)+')' : '');
+    if(Math.abs(diffSec) <= 2 && !offSec){
+      chip($('clockChip'), 'in sync', 'ok');
+      $('clockDiff').textContent = 'in sync ('+formatOffset(diffSec)+')';
+    } else {
+      chip($('clockChip'), formatOffset(diffSec), 'warn');
+      const dir = diffSec > 0 ? 'ahead of computer' : diffSec < 0 ? 'behind computer' : 'matches computer';
+      const extra = Math.abs(diffSec - offSec) > 5 ? '; sim offset '+formatOffset(offSec) : '';
+      $('clockDiff').textContent = formatOffset(diffSec)+' ('+dir+extra+')';
+    }
   } else {
     $('clock').textContent = '—';
+    $('clockTime').textContent = '—';
+    $('clockFull').textContent = '—';
+    $('clockDiff').textContent = '—';
     chip($('clockChip'), '—', '');
-    $('clockDelta').textContent = '';
   }
   $('suspend').textContent = p.suspended ? 'Resume' : 'Suspend';
   if(!edited.resIn && document.activeElement!==$('resIn')) $('resIn').value = u(p.reservoir, 2);
