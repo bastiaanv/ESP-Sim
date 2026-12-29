@@ -14,6 +14,9 @@ mod inner {
         Frag, MedtrumPatch, MedtrumRec, PatchState, RecType, RequestAssembler, Status, FRAGS_MAX,
         LOG_CAP, READS_CAP, STATUS_MAX,
     };
+    use espsim_protocol::{
+        parse_settings_patch, DeviceSettingsReport, SettingEntry, SettingKind, SettingSpec,
+    };
 
     use crate::config::ESPSIM_MEDTRUM_MODEL;
     use crate::json_util;
@@ -589,6 +592,183 @@ mod inner {
         Some(out)
     }
 
+    const MODEL_OPTIONS: &[&str] = &["200U", "300U"];
+
+    pub const SETTINGS: &[SettingSpec] = &[
+        SettingSpec {
+            key: "serial",
+            label: "Base serial",
+            group: "Identity",
+            kind: SettingKind::Text {
+                max_len: 8,
+                placeholder: "4A12D828",
+            },
+            requires_reboot: false,
+            description: "8-hex-digit Medtrum serial (e.g. 4A12D828 for 200U or 52DF1614 for 300U). Re-advertises immediately.",
+        },
+        SettingSpec {
+            key: "model",
+            label: "Model capacity",
+            group: "Identity",
+            kind: SettingKind::Enum {
+                options: MODEL_OPTIONS,
+            },
+            requires_reboot: false,
+            description: "Switch between default 200U and 300U base serials.",
+        },
+        SettingSpec {
+            key: "reservoir",
+            label: "Reservoir",
+            group: "State",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 300.0,
+                step: 0.05,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Current patch reservoir level in units.",
+        },
+        SettingSpec {
+            key: "state",
+            label: "Patch state",
+            group: "State",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 255,
+                step: 1,
+                unit: "",
+            },
+            requires_reboot: false,
+            description: "Raw Medtrum patch state code (0\u{2013}255).",
+        },
+    ];
+
+    fn build_settings_report(p: &MedtrumPatch) -> DeviceSettingsReport {
+        let serial = format!(
+            "{:02X}{:02X}{:02X}{:02X}",
+            p.sn[0], p.sn[1], p.sn[2], p.sn[3]
+        );
+        let model = if serial_model(p.sn) == "MD8301" {
+            "300U"
+        } else {
+            "200U"
+        };
+        let reservoir = (f64::from(p.status.reservoir) * 5.0).round() / 100.0;
+        let settings = SETTINGS
+            .iter()
+            .map(|spec| {
+                let val = match spec.key {
+                    "serial" => serde_json::json!(serial),
+                    "model" => serde_json::json!(model),
+                    "reservoir" => serde_json::json!(reservoir),
+                    "state" => serde_json::json!(p.status.state),
+                    _ => serde_json::Value::Null,
+                };
+                SettingEntry::from_spec(spec, val)
+            })
+            .collect();
+        DeviceSettingsReport {
+            device: "medtrum",
+            settings,
+            restarting: false,
+        }
+    }
+
+    pub fn settings_json() -> Option<String> {
+        let m = MEDTRUM.get()?;
+        let st = m.lock().unwrap();
+        serde_json::to_string(&build_settings_report(&st.patch)).ok()
+    }
+
+    enum PendingSetting {
+        Model([u8; 4]),
+        Serial([u8; 4]),
+        Reservoir(u16),
+        State(u8),
+    }
+
+    impl PendingSetting {
+        fn order(&self) -> u8 {
+            match self {
+                Self::Model(_) => 0,
+                Self::Serial(_) => 1,
+                _ => 2,
+            }
+        }
+    }
+
+    pub fn set_settings(body: &str) -> Result<String, &'static str> {
+        let m = MEDTRUM.get().ok_or("the board is not a Medtrum base")?;
+        let patch = parse_settings_patch(body)?;
+        let mut pending = Vec::with_capacity(patch.len());
+        for (key, val) in patch {
+            let item = match key.as_str() {
+                "serial" => {
+                    let hex = val.as_str().ok_or("serial must be 8 hex digits")?;
+                    let sn = serial_parse(hex.trim()).ok_or("serial must be 8 hex digits")?;
+                    if !serial_valid(sn) {
+                        return Err("serial does not validate: 4A12D828 (200U) or 52DF1614 (300U)");
+                    }
+                    PendingSetting::Serial(sn)
+                }
+                "model" => {
+                    let s = val.as_str().ok_or("model must be 200U or 300U")?;
+                    let sn = match s.trim().to_ascii_uppercase().as_str() {
+                        "200U" | "200" => [0x4A, 0x12, 0xD8, 0x28],
+                        "300U" | "300" => [0x52, 0xDF, 0x16, 0x14],
+                        _ => return Err("model must be 200U or 300U"),
+                    };
+                    PendingSetting::Model(sn)
+                }
+                "reservoir" => {
+                    let u = val.as_f64().ok_or("reservoir is 0 to 300 U")?;
+                    if !u.is_finite() || !(0.0..=300.0).contains(&u) {
+                        return Err("reservoir is 0 to 300 U");
+                    }
+                    PendingSetting::Reservoir((u / 0.05).round() as u16)
+                }
+                "state" => {
+                    let s = val
+                        .as_i64()
+                        .filter(|s| (0..=255).contains(s))
+                        .ok_or("state is 0 to 255")?;
+                    PendingSetting::State(s as u8)
+                }
+                _ => return Err("unknown Medtrum setting"),
+            };
+            pending.push(item);
+        }
+
+        // Apply model before serial so an explicit serial wins in batch patches.
+        pending.sort_by_key(PendingSetting::order);
+
+        let mut readvertise: Option<[u8; 4]> = None;
+        let report = {
+            let mut st = m.lock().unwrap();
+            for item in pending {
+                match item {
+                    PendingSetting::Model(sn) | PendingSetting::Serial(sn) => {
+                        if st.patch.sn != sn {
+                            st.patch.sn = sn;
+                            st.patch.authenticated = false;
+                            readvertise = Some(sn);
+                        }
+                    }
+                    PendingSetting::Reservoir(ticks) => st.patch.set_reservoir(ticks),
+                    PendingSetting::State(s) => st.patch.set_state(s),
+                }
+            }
+            st.dirty = true;
+            build_settings_report(&st.patch)
+        };
+        flush_state(true);
+        if let Some(sn) = readvertise {
+            advertise_now(sn);
+        }
+        serde_json::to_string(&report).map_err(|_| "failed to serialize Medtrum settings")
+    }
+
     pub fn command(body: &str) -> Result<String, &'static str> {
         let m = MEDTRUM.get().ok_or("the board is not a Medtrum base")?;
         let v = json_util::parse_json_obj(body).ok_or("bad json")?;
@@ -736,5 +916,13 @@ pub fn log_json(_before: u16, _max: usize) -> Option<String> {
 }
 #[cfg(not(feature = "pump-medtrum"))]
 pub fn command(_body: &str) -> Result<String, &'static str> {
+    Err("Medtrum is not compiled into this firmware")
+}
+#[cfg(not(feature = "pump-medtrum"))]
+pub fn settings_json() -> Option<String> {
+    None
+}
+#[cfg(not(feature = "pump-medtrum"))]
+pub fn set_settings(_body: &str) -> Result<String, &'static str> {
     Err("Medtrum is not compiled into this firmware")
 }

@@ -9,11 +9,15 @@ mod inner {
 
     use espsim_core::screen::SimStatus;
     use espsim_dashpod::{
-        dash_pod_panel_command, dash_pod_run, dash_pod_set_type, dash_pod_status_json,
-        dash_state_fresh, dash_state_valid, DashAdv, DashEv, DashIo, DashPanelIo, DashPodType,
-        DashShared, DashState, DashStateLock, DASH_PROGRESS_ACTIVATION_TIME_EXCEEDED,
+        dash_pod_panel_command, dash_pod_run, dash_pod_set_active_time, dash_pod_set_alerts,
+        dash_pod_set_fault, dash_pod_set_reservoir, dash_pod_set_type, dash_pod_status_json,
+        dash_state_fresh, dash_state_valid, DashAdv, DashCrash, DashEv, DashIo, DashPanelIo,
+        DashPodType, DashShared, DashState, DashStateLock, DASH_PROGRESS_ACTIVATION_TIME_EXCEEDED,
         DASH_PROGRESS_FAULT, DASH_PROGRESS_INACTIVE, DASH_PROGRESS_INSERTING_CANNULA,
         DASH_PROGRESS_PAIRING_COMPLETED, DASH_PROGRESS_PRIMING_COMPLETED,
+    };
+    use espsim_protocol::{
+        parse_settings_patch, DeviceSettingsReport, SettingEntry, SettingKind, SettingSpec,
     };
 
     use crate::json_util;
@@ -252,6 +256,185 @@ mod inner {
         Some(dash_pod_status_json(pod, &io))
     }
 
+    const CRASH_OPTIONS: &[&str] = &["none", "before", "after"];
+
+    pub const SETTINGS: &[SettingSpec] = &[
+        SettingSpec {
+            key: "reservoir",
+            label: "Reservoir",
+            group: "State",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 200.0,
+                step: 0.05,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Current pod reservoir level in units.",
+        },
+        SettingSpec {
+            key: "active_minutes",
+            label: "Active time",
+            group: "State",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 6000,
+                step: 1,
+                unit: "min",
+            },
+            requires_reboot: false,
+            description: "Elapsed pod active duration in minutes.",
+        },
+        SettingSpec {
+            key: "alerts",
+            label: "Alert bitmask",
+            group: "Diagnostics",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 255,
+                step: 1,
+                unit: "",
+            },
+            requires_reboot: false,
+            description: "Active pod alert bitmask (0–255).",
+        },
+        SettingSpec {
+            key: "fault",
+            label: "Fault code",
+            group: "Diagnostics",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 255,
+                step: 1,
+                unit: "",
+            },
+            requires_reboot: false,
+            description: "Pod fault code (0 clears).",
+        },
+        SettingSpec {
+            key: "crash_next",
+            label: "Crash next command",
+            group: "Diagnostics",
+            kind: SettingKind::Enum {
+                options: CRASH_OPTIONS,
+            },
+            requires_reboot: false,
+            description: "Reboot the board before or after the next mutating command.",
+        },
+    ];
+
+    fn build_settings_report(pod: &PodLock, io: &EspDashIo) -> DeviceSettingsReport {
+        let now = io.now_ms();
+        let (reservoir_u, active_min, alerts, fault, crash_next) = pod.with_state(|sh| {
+            let res = (f64::from(sh.st.reservoir) * 5.0).round() / 100.0;
+            let mins = ((now - sh.st.activation_ms) / 60_000).max(0);
+            let crash = match sh.crash_next {
+                DashCrash::Before => "before",
+                DashCrash::After => "after",
+                DashCrash::None => "none",
+            };
+            (res, mins, sh.st.alerts, sh.st.fault, crash)
+        });
+        let settings = SETTINGS
+            .iter()
+            .map(|spec| {
+                let val = match spec.key {
+                    "reservoir" => serde_json::json!(reservoir_u),
+                    "active_minutes" => serde_json::json!(active_min),
+                    "alerts" => serde_json::json!(alerts),
+                    "fault" => serde_json::json!(fault),
+                    "crash_next" => serde_json::json!(crash_next),
+                    _ => serde_json::Value::Null,
+                };
+                SettingEntry::from_spec(spec, val)
+            })
+            .collect();
+        DeviceSettingsReport {
+            device: "pod",
+            settings,
+            restarting: false,
+        }
+    }
+
+    pub fn settings_json() -> Option<String> {
+        let pod = POD.get()?;
+        let io = EspDashIo;
+        serde_json::to_string(&build_settings_report(pod, &io)).ok()
+    }
+
+    enum PendingSetting {
+        Reservoir(f64),
+        ActiveMinutes(i32),
+        Alerts(u8),
+        Fault(u8),
+        CrashNext(DashCrash),
+    }
+
+    pub fn set_settings(body: &str) -> Result<String, &'static str> {
+        let pod = POD.get().ok_or("the board is not a pod")?;
+        let patch = parse_settings_patch(body)?;
+        let mut pending = Vec::with_capacity(patch.len());
+        for (key, val) in patch {
+            let item = match key.as_str() {
+                "reservoir" => {
+                    let u = val.as_f64().ok_or("reservoir is 0 to 200 U")?;
+                    if !u.is_finite() || !(0.0..=200.0).contains(&u) {
+                        return Err("reservoir is 0 to 200 U");
+                    }
+                    PendingSetting::Reservoir(u)
+                }
+                "active_minutes" => {
+                    let m = val
+                        .as_i64()
+                        .filter(|m| (0..=6000).contains(m))
+                        .ok_or("active_minutes is 0 to 6000")?;
+                    PendingSetting::ActiveMinutes(m as i32)
+                }
+                "alerts" => {
+                    let a = val
+                        .as_i64()
+                        .filter(|a| (0..=255).contains(a))
+                        .ok_or("alerts is 0 to 255")?;
+                    PendingSetting::Alerts(a as u8)
+                }
+                "fault" => {
+                    let f = val
+                        .as_i64()
+                        .filter(|f| (0..=255).contains(f))
+                        .ok_or("fault is 0 to 255")?;
+                    PendingSetting::Fault(f as u8)
+                }
+                "crash_next" => {
+                    let s = val
+                        .as_str()
+                        .ok_or("crash_next must be none, before, or after")?;
+                    let mode = match s.trim() {
+                        "none" => DashCrash::None,
+                        "before" => DashCrash::Before,
+                        "after" => DashCrash::After,
+                        _ => return Err("crash_next must be none, before, or after"),
+                    };
+                    PendingSetting::CrashNext(mode)
+                }
+                _ => return Err("unknown pod setting"),
+            };
+            pending.push(item);
+        }
+
+        let mut io = EspDashIo;
+        for item in pending {
+            match item {
+                PendingSetting::Reservoir(u) => dash_pod_set_reservoir(pod, &mut io, u),
+                PendingSetting::ActiveMinutes(m) => dash_pod_set_active_time(pod, &mut io, m),
+                PendingSetting::Alerts(a) => dash_pod_set_alerts(pod, &mut io, a),
+                PendingSetting::Fault(f) => dash_pod_set_fault(pod, &mut io, f),
+                PendingSetting::CrashNext(c) => pod.with_state(|sh| sh.crash_next = c),
+            }
+        }
+        serde_json::to_string(&build_settings_report(pod, &io))
+            .map_err(|_| "failed to serialize pod settings")
+    }
+
     pub fn command(body: &str) -> Result<String, &'static str> {
         let pod = POD.get().ok_or("the board is not a pod")?;
         let mut io = EspDashIo;
@@ -365,4 +548,12 @@ pub fn saved_timestamp_s() -> Option<i64> {
 #[cfg(not(feature = "pump-dash"))]
 pub fn snapshot_for_cgm() -> Option<(bool, bool, u8, u16, u16)> {
     None
+}
+#[cfg(not(feature = "pump-dash"))]
+pub fn settings_json() -> Option<String> {
+    None
+}
+#[cfg(not(feature = "pump-dash"))]
+pub fn set_settings(_body: &str) -> Result<String, &'static str> {
+    Err("Omnipod pod is not compiled into this firmware")
 }

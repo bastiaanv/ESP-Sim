@@ -9,6 +9,9 @@ mod inner {
     use std::time::Duration;
 
     use espsim_core::screen::SimStatus;
+    use espsim_protocol::{
+        parse_settings_patch, DeviceSettingsReport, SettingEntry, SettingKind, SettingSpec,
+    };
     use espsim_ypso::{
         ypso_ble_address, ypso_name, YpsoChr, YpsoFw, YpsoIo, YpsoPump, YpsoState,
         YPSO_STATE_VERSION,
@@ -305,6 +308,183 @@ mod inner {
         out
     }
 
+    const PROFILE_LABELS: &[&str] = &["A", "B"];
+
+    pub const SETTINGS: &[SettingSpec] = &[
+        SettingSpec {
+            key: "reservoir",
+            label: "Reservoir",
+            group: "State",
+            kind: SettingKind::Float {
+                min: -1.0,
+                max: 300.0,
+                step: 0.1,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Cartridge insulin in units (negative value = no cartridge).",
+        },
+        SettingSpec {
+            key: "battery",
+            label: "Battery level",
+            group: "State",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 6,
+                step: 1,
+                unit: "",
+            },
+            requires_reboot: false,
+            description: "0\u{2013}5 (x20%) or 6 (invalid).",
+        },
+        SettingSpec {
+            key: "suspended",
+            label: "Suspended",
+            group: "State",
+            kind: SettingKind::Bool,
+            requires_reboot: false,
+            description: "Pause or resume insulin delivery.",
+        },
+        SettingSpec {
+            key: "open_pairing",
+            label: "Open pairing",
+            group: "Pairing",
+            kind: SettingKind::Bool,
+            requires_reboot: false,
+            description: "Allow unbonded phones to pair.",
+        },
+        SettingSpec {
+            key: "basal_profile",
+            label: "Active basal profile",
+            group: "Basal",
+            kind: SettingKind::Enum {
+                options: PROFILE_LABELS,
+            },
+            requires_reboot: false,
+            description: "Active basal schedule (A or B).",
+        },
+    ];
+
+    fn build_settings_report(p: &YpsoPump) -> DeviceSettingsReport {
+        let reservoir = if p.st.reservoir < 0 {
+            -1.0
+        } else {
+            f64::from(p.st.reservoir) / 100.0
+        };
+        let open_pairing = store::load_ypso_open();
+        let profile = PROFILE_LABELS[usize::from(p.st.profile).min(PROFILE_LABELS.len() - 1)];
+        let settings = SETTINGS
+            .iter()
+            .map(|spec| {
+                let val = match spec.key {
+                    "reservoir" => serde_json::json!(reservoir),
+                    "battery" => serde_json::json!(p.st.battery),
+                    "suspended" => serde_json::json!(p.st.suspended),
+                    "open_pairing" => serde_json::json!(open_pairing),
+                    "basal_profile" => serde_json::json!(profile),
+                    _ => serde_json::Value::Null,
+                };
+                SettingEntry::from_spec(spec, val)
+            })
+            .collect();
+        DeviceSettingsReport {
+            device: "ypso",
+            settings,
+            restarting: false,
+        }
+    }
+
+    pub fn settings_json() -> Option<String> {
+        let m = YPSO.get()?;
+        let p = m.lock().unwrap();
+        serde_json::to_string(&build_settings_report(&p)).ok()
+    }
+
+    enum PendingSetting {
+        Reservoir(i32),
+        Battery(u8),
+        Suspended(bool),
+        OpenPairing(bool),
+        BasalProfile(u8),
+    }
+
+    pub fn set_settings(body: &str) -> Result<String, &'static str> {
+        let m = YPSO.get().ok_or("the board is not a YpsoPump")?;
+        let patch = parse_settings_patch(body)?;
+        let mut pending = Vec::with_capacity(patch.len());
+        for (key, val) in patch {
+            let item = match key.as_str() {
+                "reservoir" => {
+                    let u = val.as_f64().ok_or("reservoir is -1 to 300 U")?;
+                    if !u.is_finite() || !(-1.0..=300.0).contains(&u) {
+                        return Err("reservoir is -1 to 300 U");
+                    }
+                    let h = if u < 0.0 {
+                        -1
+                    } else {
+                        (u * 100.0).round() as i32
+                    };
+                    PendingSetting::Reservoir(h)
+                }
+                "battery" => {
+                    let lvl = val
+                        .as_i64()
+                        .filter(|l| (0..=6).contains(l))
+                        .ok_or("battery is 0 to 5 (x20%) or 6 (invalid)")?;
+                    PendingSetting::Battery(lvl as u8)
+                }
+                "suspended" => {
+                    let on = val.as_bool().ok_or("suspended must be true or false")?;
+                    PendingSetting::Suspended(on)
+                }
+                "open_pairing" => {
+                    let on = val.as_bool().ok_or("open_pairing must be true or false")?;
+                    PendingSetting::OpenPairing(on)
+                }
+                "basal_profile" => {
+                    let s = val.as_str().ok_or("basal_profile must be A or B")?;
+                    let idx = PROFILE_LABELS
+                        .iter()
+                        .position(|&opt| opt.eq_ignore_ascii_case(s.trim()))
+                        .ok_or("basal_profile must be A or B")?;
+                    PendingSetting::BasalProfile(idx as u8)
+                }
+                _ => return Err("unknown YpsoPump setting"),
+            };
+            pending.push(item);
+        }
+
+        let mut io = EspYpsoIo;
+        let report = {
+            let mut p = m.lock().unwrap();
+            let mut save_profile = false;
+            for item in pending {
+                match item {
+                    PendingSetting::Reservoir(h) => p.set_reservoir(h, &mut io),
+                    PendingSetting::Battery(lvl) => p.set_battery(lvl, &mut io),
+                    PendingSetting::Suspended(on) => {
+                        if on != p.st.suspended {
+                            p.set_suspended(on, &mut io);
+                        }
+                    }
+                    PendingSetting::OpenPairing(on) => {
+                        p.set_open(on);
+                        store::save_ypso_open(on);
+                    }
+                    PendingSetting::BasalProfile(idx) => {
+                        p.st.profile = idx;
+                        save_profile = true;
+                    }
+                }
+            }
+            if save_profile {
+                save_state(&p.st);
+            }
+            build_settings_report(&p)
+        };
+        serde_json::to_string(&report).map_err(|_| "failed to serialize YpsoPump settings")
+    }
+
     pub fn command(body: &str) -> Result<String, &'static str> {
         let m = YPSO.get().ok_or("the board is not a YpsoPump")?;
         let v = json_util::parse_json_obj(body).ok_or("bad json")?;
@@ -412,5 +592,13 @@ pub fn prepare_select(_fw: u8, _fresh: bool) -> Result<(), &'static str> {
 }
 #[cfg(not(feature = "pump-ypso"))]
 pub fn command(_body: &str) -> Result<String, &'static str> {
+    Err("YpsoPump is not compiled into this firmware")
+}
+#[cfg(not(feature = "pump-ypso"))]
+pub fn settings_json() -> Option<String> {
+    None
+}
+#[cfg(not(feature = "pump-ypso"))]
+pub fn set_settings(_body: &str) -> Result<String, &'static str> {
     Err("YpsoPump is not compiled into this firmware")
 }

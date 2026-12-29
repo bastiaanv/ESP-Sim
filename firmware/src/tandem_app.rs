@@ -9,6 +9,9 @@ mod inner {
     use std::time::{Duration, Instant};
 
     use espsim_core::screen::SimStatus;
+    use espsim_protocol::{
+        parse_settings_patch, DeviceSettingsReport, SettingEntry, SettingKind, SettingSpec,
+    };
     use espsim_tandem::{
         TandemIo, TandemPump, TandemState, TdChr, TdNote, TdPairingState, TD_HISTORY_SAVED,
     };
@@ -186,6 +189,190 @@ mod inner {
             .flatten()
     }
 
+    const PAIRING_STATES: &[&str] = &[
+        "not_discoverable",
+        "discoverable",
+        "pair_step_1",
+        "pair_step_2",
+    ];
+
+    pub const SETTINGS: &[SettingSpec] = &[
+        SettingSpec {
+            key: "pairing_code",
+            label: "Pairing code",
+            group: "Pairing",
+            kind: SettingKind::Text {
+                max_len: 6,
+                placeholder: "123456",
+            },
+            requires_reboot: false,
+            description: "6-digit Tandem pairing code.",
+        },
+        SettingSpec {
+            key: "pairing_state",
+            label: "Pairing state",
+            group: "Pairing",
+            kind: SettingKind::Enum {
+                options: PAIRING_STATES,
+            },
+            requires_reboot: false,
+            description: "BLE advertising and pairing discovery state.",
+        },
+        SettingSpec {
+            key: "reservoir",
+            label: "Reservoir",
+            group: "State",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 300.0,
+                step: 0.1,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Current cartridge insulin level.",
+        },
+        SettingSpec {
+            key: "battery",
+            label: "Battery",
+            group: "State",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 100,
+                step: 1,
+                unit: "%",
+            },
+            requires_reboot: false,
+            description: "Reported battery percentage.",
+        },
+        SettingSpec {
+            key: "basal_cycle",
+            label: "Basal cycle",
+            group: "State",
+            kind: SettingKind::Bool,
+            requires_reboot: false,
+            description: "Enable automatic 5-minute basal delivery cycle.",
+        },
+    ];
+
+    fn build_settings_report(p: &TandemPump) -> DeviceSettingsReport {
+        let code = p.st.pairing_code_str().to_string();
+        let state_idx = usize::from(p.st.pairing_state).min(PAIRING_STATES.len() - 1);
+        let reservoir = (p.st.reservoir * 100.0).round() / 100.0;
+        let settings = SETTINGS
+            .iter()
+            .map(|spec| {
+                let val = match spec.key {
+                    "pairing_code" => serde_json::json!(code),
+                    "pairing_state" => serde_json::json!(PAIRING_STATES[state_idx]),
+                    "reservoir" => serde_json::json!(reservoir),
+                    "battery" => serde_json::json!(p.st.battery),
+                    "basal_cycle" => serde_json::json!(p.st.basal_cycle),
+                    _ => serde_json::Value::Null,
+                };
+                SettingEntry::from_spec(spec, val)
+            })
+            .collect();
+        DeviceSettingsReport {
+            device: "tandem",
+            settings,
+            restarting: false,
+        }
+    }
+
+    pub fn settings_json() -> Option<String> {
+        let m = TANDEM.get()?;
+        let p = m.lock().unwrap();
+        serde_json::to_string(&build_settings_report(&p)).ok()
+    }
+
+    enum PendingSetting {
+        PairingCode(String),
+        PairingState(TdPairingState),
+        Reservoir(f64),
+        Battery(i32),
+        BasalCycle(bool),
+    }
+
+    pub fn set_settings(body: &str) -> Result<String, &'static str> {
+        let m = TANDEM.get().ok_or("the board is not a Tandem pump")?;
+        let patch = parse_settings_patch(body)?;
+        let mut pending = Vec::with_capacity(patch.len());
+        for (key, val) in patch {
+            let item = match key.as_str() {
+                "pairing_code" => {
+                    let s = val.as_str().ok_or("pairing_code must be 6 digits")?;
+                    let trimmed = s.trim();
+                    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err("pairing_code must be 6 digits");
+                    }
+                    PendingSetting::PairingCode(trimmed.to_string())
+                }
+                "pairing_state" => {
+                    let s = val
+                        .as_str()
+                        .ok_or("pairing_state must be a valid state name")?;
+                    let idx = PAIRING_STATES
+                        .iter()
+                        .position(|&opt| opt.eq_ignore_ascii_case(s.trim()))
+                        .ok_or(
+                            "pairing_state must be not_discoverable, discoverable, pair_step_1, or pair_step_2",
+                        )?;
+                    let st = TdPairingState::from_u8(idx as u8).ok_or("invalid pairing_state")?;
+                    PendingSetting::PairingState(st)
+                }
+                "reservoir" => {
+                    let u = val.as_f64().ok_or("reservoir is 0 to 300 U")?;
+                    if !u.is_finite() || !(0.0..=300.0).contains(&u) {
+                        return Err("reservoir is 0 to 300 U");
+                    }
+                    PendingSetting::Reservoir(u)
+                }
+                "battery" => {
+                    let pct = val
+                        .as_i64()
+                        .filter(|p| (0..=100).contains(p))
+                        .ok_or("battery is 0 to 100")?;
+                    PendingSetting::Battery(pct as i32)
+                }
+                "basal_cycle" => {
+                    let on = val.as_bool().ok_or("basal_cycle must be true or false")?;
+                    PendingSetting::BasalCycle(on)
+                }
+                _ => return Err("unknown Tandem setting"),
+            };
+            pending.push(item);
+        }
+
+        let mut io = EspTandemIo;
+        let mut readvertise = false;
+        let report = {
+            let mut p = m.lock().unwrap();
+            for item in pending {
+                match item {
+                    PendingSetting::PairingCode(code) => {
+                        if !p.set_pairing_code(&mut io, &code) {
+                            return Err("pairing_code must be 6 digits");
+                        }
+                    }
+                    PendingSetting::PairingState(st) => {
+                        if p.st.pairing_state != st as u8 {
+                            p.set_pairing_state(&mut io, st);
+                            readvertise = true;
+                        }
+                    }
+                    PendingSetting::Reservoir(u) => p.set_reservoir(u),
+                    PendingSetting::Battery(pct) => p.set_battery(pct),
+                    PendingSetting::BasalCycle(on) => p.set_basal_cycle(&mut io, on),
+                }
+            }
+            build_settings_report(&p)
+        };
+        if readvertise {
+            advertise();
+        }
+        serde_json::to_string(&report).map_err(|_| "failed to serialize Tandem settings")
+    }
+
     pub fn command(body: &str) -> Result<String, &'static str> {
         let m = TANDEM.get().ok_or("the board is not a Tandem pump")?;
         let v = json_util::parse_json_obj(body).ok_or("bad json")?;
@@ -333,5 +520,13 @@ pub fn status_json() -> Option<String> {
 }
 #[cfg(not(feature = "pump-tandem"))]
 pub fn command(_body: &str) -> Result<String, &'static str> {
+    Err("Tandem is not compiled into this firmware")
+}
+#[cfg(not(feature = "pump-tandem"))]
+pub fn settings_json() -> Option<String> {
+    None
+}
+#[cfg(not(feature = "pump-tandem"))]
+pub fn set_settings(_body: &str) -> Result<String, &'static str> {
     Err("Tandem is not compiled into this firmware")
 }

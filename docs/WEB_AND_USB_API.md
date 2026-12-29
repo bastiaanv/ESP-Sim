@@ -138,9 +138,14 @@ def rpc(ser, req_id, cmd, params=None, timeout=6.0):
 All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (on USB, pass it as `"params"`).
 
 - **Declarative Device Settings** (`GET`/`POST /device/settings` or USB `device.settings.get`/`device.settings.set`):
-  - `GET` returns `{"device":"<slug>","settings":[...]}`. Devices without declarative settings return `"settings":[]`. Currently **Dana-i** (`"dana"`) exposes `serial`, `pairing_code`, `reservoir`, `battery`, `suspended`, `clock_offset_min`, `max_bolus`, `max_daily`, `max_basal`, `basal_profile`, and `basal_rates`.
+  - `GET` returns `{"device":"<slug>","settings":[...]}`. When `No pump` is active, `"device":"none"` and `"settings":[]` are returned. All compiled pumps expose declarative settings:
+    - **Omnipod DASH / O5** (`"pod"`): `reservoir`, `active_minutes`, `alerts`, `fault`, `crash_next`.
+    - **YpsoPump** (`"ypso"`): `reservoir`, `battery`, `suspended`, `open_pairing`, `basal_profile`.
+    - **Medtrum Nano** (`"medtrum"`): `serial`, `model`, `reservoir`, `state`.
+    - **Tandem Mobi** (`"tandem"`): `pairing_code`, `pairing_state`, `reservoir`, `battery`, `basal_cycle`.
+    - **Sooil Dana-i** (`"dana"`): `serial`, `pairing_code`, `reservoir`, `battery`, `suspended`, `clock_offset_min`, `max_bolus`, `max_daily`, `max_basal`, `basal_profile`, `basal_rates`.
   - Each setting entry includes `key`, `label`, `group`, `type` (`"bool"`, `"int"`, `"float"`, `"text"`, or `"enum"`), type-specific bounds (`min`/`max`/`step`/`unit`, `max_len`/`placeholder`, or `options`), `requires_reboot`, `description`, and current `value`.
-  - `POST` accepts either a single update `{"key":"clock_offset_min","value":-5}` or a batch `{"values":{"battery":90,"clock_offset_min":0}}`. All values are validated before applying. Changing a setting with `"requires_reboot": true` (e.g. `serial` or `pairing_code`) forgets the device's Bluetooth bonds, schedules a restart, and returns `"restarting": true`.
+  - `POST` accepts either a single update `{"key":"clock_offset_min","value":-5}` or a batch `{"values":{"battery":90,"clock_offset_min":0}}`. All values are validated before applying. Changing a setting with `"requires_reboot": true` (e.g. Dana-i `serial` or `pairing_code`) forgets the device's Bluetooth bonds, schedules a restart, and returns `"restarting": true`.
 - **Pump switching** (`POST /settings/pump` or USB `settings.pump`):
   - `{"command":"pumpSelect","pump":0,"podType":0|1}` (Omnipod DASH = `0`, Omnipod 5 = `1`)
   - `{"command":"pumpSelect","pump":1,"fw":0..4,"fresh":false}` (YpsoPump)
