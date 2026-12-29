@@ -139,7 +139,7 @@ def rpc(ser, req_id, cmd, params=None, timeout=6.0):
 All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (on USB, pass it as `"params"`).
 
 - **Board identification** (`POST /identify` or USB `board.identify`):
-  - `{"blinks": 1..=10, "duration_s": 1..=60, "color": "#00B4FF", "brightness": 1..=100}` (`duration_s` defaults to `15`, `brightness` defaults to `40`, `color` defaults to the index palette or accepts `#RRGGBB` / `cyan` / `green` / `magenta` / `amber` / `red` / `blue` / `white`).
+  - `{"blinks": 1..=10, "duration_s": 1..=60, "color": "#00B4FF", "brightness": 1..=100}` (`duration_s` defaults to `15`, `brightness` defaults to `15`, `color` defaults to the index palette or accepts `#RRGGBB` / `cyan` / `green` / `magenta` / `amber` / `red` / `blue` / `white`).
   - `{"blinks": 0}` stops blinking immediately and turns the LED off.
   - On ESP32-S3 with `ESPSIM_LED_TYPE=auto`, pulses XIAO ESP32-S3 active-low GPIO 21 and DevKitC-1 WS2812 GPIO 48 & 38 (RMT). On ESP32-C3, pulses active-low GPIO 8. Boards with `display` also show `ID #N` on OLED line 1 while active.
 - **Declarative Device Settings** (`GET`/`POST /device/settings` or USB `device.settings.get`/`device.settings.set`):

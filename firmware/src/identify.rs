@@ -20,7 +20,7 @@ const PULSE_OFF_MS: u64 = 120;
 const PAUSE_OFF_MS: u64 = 900;
 const POLL_STEP_MS: u64 = 30;
 const DEFAULT_DURATION_S: i64 = 15;
-const DEFAULT_BRIGHTNESS: u8 = 40;
+const DEFAULT_BRIGHTNESS: u8 = 15;
 
 static IDENTIFY_GEN: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_BLINKS: AtomicU8 = AtomicU8::new(0);
