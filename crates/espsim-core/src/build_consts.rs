@@ -41,7 +41,7 @@ impl ConstOwner {
         Self::Display,
     ];
 
-    /// Board-level owners always shown under "Board Constants".
+    /// Board-level owners always shown under "Board Configuration".
     pub const BOARD_OWNERS: &'static [ConstOwner] = &[Self::BoardWifi, Self::BoardSystem];
 
     pub const fn title(self) -> &'static str {
@@ -55,24 +55,24 @@ impl ConstOwner {
             Self::CgmDexcom => "Dexcom G6/G7",
             Self::CgmAir => "CareSens Air",
             Self::Display => "SSD1306 72x40 OLED",
-            Self::BoardWifi => "Wi-Fi Constants",
-            Self::BoardSystem => "System Constants",
+            Self::BoardWifi => "Wi-Fi Settings",
+            Self::BoardSystem => "System Settings",
         }
     }
 
     pub const fn submenu_label(self) -> &'static str {
         match self {
-            Self::PumpDash => "Omnipod DASH constants",
-            Self::PumpO5 => "Omnipod 5 constants",
-            Self::PumpYpso => "YpsoPump constants",
-            Self::PumpMedtrum => "Medtrum constants",
-            Self::PumpTandem => "Tandem constants",
-            Self::PumpDana => "Dana-i constants",
-            Self::CgmDexcom => "Dexcom constants",
-            Self::CgmAir => "CareSens Air constants",
-            Self::Display => "OLED Display constants",
-            Self::BoardWifi => "Wi-Fi constants",
-            Self::BoardSystem => "System constants",
+            Self::PumpDash => "Configure Omnipod DASH",
+            Self::PumpO5 => "Configure Omnipod 5",
+            Self::PumpYpso => "Configure YpsoPump",
+            Self::PumpMedtrum => "Configure Medtrum",
+            Self::PumpTandem => "Configure Tandem",
+            Self::PumpDana => "Configure Dana-i",
+            Self::CgmDexcom => "Configure Dexcom",
+            Self::CgmAir => "Configure CareSens Air",
+            Self::Display => "Configure OLED Display",
+            Self::BoardWifi => "Wi-Fi Settings",
+            Self::BoardSystem => "System Settings",
         }
     }
 }

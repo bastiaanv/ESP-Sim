@@ -36,7 +36,7 @@ impl Screen {
         match self {
             Self::Main => "Configuration".into(),
             Self::Constants(owner) => format!("Configuration > {}", owner.title()),
-            Self::ConfigureCaresensAir => "Configuration > CareSens Air Replay".into(),
+            Self::ConfigureCaresensAir => "Configuration > Configure CareSens Air".into(),
         }
     }
 
@@ -44,7 +44,7 @@ impl Screen {
         match self {
             Self::Main => "Configuration",
             Self::Constants(owner) => owner.submenu_label(),
-            Self::ConfigureCaresensAir => "CareSens Air replay",
+            Self::ConfigureCaresensAir => "Configure CareSens Air",
         }
     }
 }
@@ -328,22 +328,19 @@ impl App {
                     )
                     .collect();
                 if !device_submenus.is_empty() {
-                    rows.push(hdr("Build Constants"));
+                    rows.push(hdr("Device Configuration"));
                     for sub in device_submenus {
                         rows.push(Row::Item(ItemKind::Submenu(sub)));
                     }
                 }
 
-                rows.push(hdr("Board Constants"));
+                rows.push(hdr("Board Configuration"));
                 for &owner in ConstOwner::BOARD_OWNERS {
                     rows.push(Row::Item(ItemKind::Submenu(Screen::Constants(owner))));
                 }
             }
             Screen::Constants(owner) => {
-                rows.push(Row::Header(format!(
-                    "{} — Compile-Time Constants",
-                    owner.title()
-                )));
+                rows.push(Row::Header(owner.title().to_string()));
                 for spec in build_consts::for_owner(owner) {
                     rows.push(Row::Item(ItemKind::Const(spec)));
                 }
@@ -526,7 +523,7 @@ impl App {
                 if matches!(spec.kind, ConstKind::Enum { .. }) {
                     if let Some(next) = self.cfg.cycle_enum_const(spec) {
                         self.dirty = true;
-                        self.status = format!("{} = {next}", spec.env_var);
+                        self.status = format!("{} = {next}", spec.label);
                     }
                 } else {
                     self.editing = Some(self.cfg.get_const(spec));
@@ -613,7 +610,7 @@ impl App {
                     if matches!(spec.kind, ConstKind::Enum { .. }) {
                         if let Some(next) = self.cfg.cycle_enum_const(spec) {
                             self.dirty = true;
-                            self.status = format!("{} = {next}", spec.env_var);
+                            self.status = format!("{} = {next}", spec.label);
                         }
                     } else {
                         self.editing = Some(self.cfg.get_const(spec));
@@ -645,11 +642,11 @@ impl App {
                 Ok(stored) => {
                     self.dirty = true;
                     if stored.is_empty() {
-                        self.status = format!("{} cleared (random)", spec.env_var);
+                        self.status = format!("{} cleared (random)", spec.label);
                     } else if spec.key == "wifi.ap_password" {
-                        self.status = format!("{} updated", spec.env_var);
+                        self.status = format!("{} updated", spec.label);
                     } else {
-                        self.status = format!("{} = {stored}", spec.env_var);
+                        self.status = format!("{} = {stored}", spec.label);
                     }
                 }
                 Err(msg) => {
@@ -902,7 +899,7 @@ fn draw(frame: &mut Frame, app: &App) {
                         ];
                         if let Some((_, true)) = app.configurable_submenu(field) {
                             spans.push(Span::styled(
-                                " [e] Constants",
+                                " [e] Configure",
                                 Style::default().fg(Color::DarkGray),
                             ));
                         } else if field == Field::VirtualPerson && !app.cfg.cgms.any() {
@@ -1109,7 +1106,7 @@ fn draw(frame: &mut Frame, app: &App) {
             }
         };
         msg_lines.push(Line::from(vec![
-            Span::styled("const: ", Style::default().fg(Color::DarkGray)),
+            Span::styled("env: ", Style::default().fg(Color::DarkGray)),
             Span::styled(
                 spec.env_var,
                 Style::default()
@@ -1126,7 +1123,7 @@ fn draw(frame: &mut Frame, app: &App) {
         if !errors.is_empty() || !warnings.is_empty() {
             msg_lines.push(Line::from(""));
         }
-        "Compile-Time Constant"
+        "Setting"
     } else {
         "Diagnostics"
     };
@@ -1430,7 +1427,7 @@ mod tests {
             ),
             (hdr("Features"), Row::Item(ItemKind::Field(Field::Display))),
             (
-                hdr("Board Constants"),
+                hdr("Board Configuration"),
                 Row::Item(ItemKind::Submenu(Screen::Constants(ConstOwner::BoardWifi))),
             ),
         ];
@@ -1456,7 +1453,7 @@ mod tests {
         cfg.features.display = false;
         let app = test_app(cfg);
         let rows = app.rows_for_screen();
-        assert!(!rows.contains(&hdr("Build Constants")));
+        assert!(!rows.contains(&hdr("Device Configuration")));
         assert!(
             !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
                 ConstOwner::PumpTandem
@@ -1483,7 +1480,7 @@ mod tests {
         app.cfg.pumps.medtrum = false;
         app.cfg.cgms.caresens_air = false;
         let rows = app.rows_for_screen();
-        assert!(rows.contains(&hdr("Build Constants")));
+        assert!(rows.contains(&hdr("Device Configuration")));
         assert!(
             rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
                 ConstOwner::PumpTandem
