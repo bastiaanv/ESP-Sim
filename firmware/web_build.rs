@@ -551,6 +551,14 @@ mod tests {
                         html.contains("id=\"nonePanel\""),
                         "{name}/pump missing nonePanel"
                     );
+                    assert!(
+                        html.contains("id=\"devSettingsCard\""),
+                        "{name}/pump missing devSettingsCard"
+                    );
+                    assert!(
+                        html.contains("/device/settings"),
+                        "{name}/pump missing /device/settings"
+                    );
                 }
             }
         }

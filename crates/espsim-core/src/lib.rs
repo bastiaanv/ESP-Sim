@@ -10,4 +10,5 @@ pub mod capabilities;
 pub mod dns_answer;
 pub mod portal;
 pub mod screen;
+pub mod settings;
 pub mod wifi_fallback;

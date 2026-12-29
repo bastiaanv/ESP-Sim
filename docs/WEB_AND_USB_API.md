@@ -34,6 +34,7 @@ All HTML pages are assembled from modular per-device partials in `firmware/web/`
 | `/settings/forget` | `POST` | Clear saved Wi-Fi credentials and reboot |
 | `/settings/reboot` | `POST` | Flush Medtrum and Dana-i state and reboot |
 | `/settings/pump` | `POST` | Same as `POST /ypso` (including `pumpSelect`) |
+| `/device/settings` | `GET`, `POST` | Declarative runtime settings schema + current values for the active device, and atomic single/batch updates |
 | `/tz` | `GET`, `POST` | Read or update POSIX `TZ` string (stored in NVS; YpsoPump clock follows) |
 | `/ypsohistory` | `GET` | YpsoPump event log (newest first, plain text) |
 | `/log` | `GET` | Circular RAM log (`?since=N`; `X-Log-Next` header gives next offset) |
@@ -93,13 +94,13 @@ Each request echoes its `id`:
 
 ### Supported USB commands
 
-`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `dana.status`, `dana.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `tz.get`, `tz.set`, `log`.
+`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `dana.status`, `dana.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `device.settings.get`, `device.settings.set`, `tz.get`, `tz.set`, `log`.
 
 ### Transport Notes for Scripts & Agents
 
 - **USB Serial/JTAG (`115200 8N1`):** send `{"id":1,"cmd":"hello"}\n` first to verify connectivity, `capabilities.pumps`, and the exact `commands` list. Once `hello` is received, firmware log lines are wrapped as unsolicited `{"ev":"log","line":"..."}` JSON events interleaved with replies — **always match replies by `"id"`**.
 - **Reboots & USB re-enumeration:** `settings.pump`, `settings.reboot`, `settings.wifi`, and `settings.forget` trigger an `esp_restart()` after ~1 s. The USB Serial/JTAG port drops and re-enumerates; wait ~4–5 s and retry opening the port.
-- **HTTP limits & encoding:** `POST` command bodies are capped at `512` bytes (except `POST /ota`). HTML pages are gzip-compressed (`curl --compressed`). Prefer `GET /capabilities` over hardcoding compiled devices.
+- **HTTP limits & encoding:** `POST` command bodies are capped at `512` bytes (`2048` bytes for `POST /device/settings`; streaming upload for `POST /ota`). HTML pages are gzip-compressed (`curl --compressed`). Prefer `GET /capabilities` over hardcoding compiled devices.
 - **Extensibility:** additional simulators compiled into newer builds advertise themselves dynamically in `capabilities.pumps` and `hello.commands`.
 
 ### Minimal Python USB JSON-Lines Client
@@ -136,6 +137,10 @@ def rpc(ser, req_id, cmd, params=None, timeout=6.0):
 
 All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (on USB, pass it as `"params"`).
 
+- **Declarative Device Settings** (`GET`/`POST /device/settings` or USB `device.settings.get`/`device.settings.set`):
+  - `GET` returns `{"device":"<slug>","settings":[...]}`. Devices without declarative settings return `"settings":[]`. Currently **Dana-i** (`"dana"`) exposes `serial`, `pairing_code`, `reservoir`, `battery`, `suspended`, `clock_offset_min`, `max_bolus`, `max_daily`, `max_basal`, `basal_profile`, and `basal_rates`.
+  - Each setting entry includes `key`, `label`, `group`, `type` (`"bool"`, `"int"`, `"float"`, `"text"`, or `"enum"`), type-specific bounds (`min`/`max`/`step`/`unit`, `max_len`/`placeholder`, or `options`), `requires_reboot`, `description`, and current `value`.
+  - `POST` accepts either a single update `{"key":"clock_offset_min","value":-5}` or a batch `{"values":{"battery":90,"clock_offset_min":0}}`. All values are validated before applying. Changing a setting with `"requires_reboot": true` (e.g. `serial` or `pairing_code`) forgets the device's Bluetooth bonds, schedules a restart, and returns `"restarting": true`.
 - **Pump switching** (`POST /settings/pump` or USB `settings.pump`):
   - `{"command":"pumpSelect","pump":0,"podType":0|1}` (Omnipod DASH = `0`, Omnipod 5 = `1`)
   - `{"command":"pumpSelect","pump":1,"fw":0..4,"fresh":false}` (YpsoPump)

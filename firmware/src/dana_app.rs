@@ -10,6 +10,9 @@ mod inner {
 
     use espsim_core::screen::SimStatus;
     use espsim_dana::DanaPump;
+    use espsim_protocol::{
+        parse_settings_patch, DeviceSettingsReport, SettingEntry, SettingKind, SettingSpec,
+    };
 
     use crate::config::{
         ESPSIM_DANA_BASAL_PROFILE, ESPSIM_DANA_BASAL_RATES, ESPSIM_DANA_PAIRING_CODE,
@@ -79,32 +82,174 @@ mod inner {
         key
     }
 
-    fn configured_serial() -> Option<[u8; 10]> {
-        let trimmed = ESPSIM_DANA_SERIAL.trim();
+    const PROFILE_LABELS: &[&str] = &["A", "B", "C", "D"];
+
+    pub const SETTINGS: &[SettingSpec] = &[
+        SettingSpec {
+            key: "serial",
+            label: "Serial / BLE name",
+            group: "Identity",
+            kind: SettingKind::Text {
+                max_len: 10,
+                placeholder: "SIM00000AA",
+            },
+            requires_reboot: true,
+            description: "Advertised BLE name (3 letters, 5 digits, 2 letters). Changing forgets Bluetooth bonds and restarts.",
+        },
+        SettingSpec {
+            key: "pairing_code",
+            label: "Pairing code",
+            group: "Identity",
+            kind: SettingKind::Text {
+                max_len: 6,
+                placeholder: "123456",
+            },
+            requires_reboot: true,
+            description: "6-digit Bluetooth passkey. Changing forgets Bluetooth bonds and restarts.",
+        },
+        SettingSpec {
+            key: "reservoir",
+            label: "Reservoir",
+            group: "State",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 300.0,
+                step: 0.1,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Current reservoir level without clearing primed state.",
+        },
+        SettingSpec {
+            key: "battery",
+            label: "Battery",
+            group: "State",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 100,
+                step: 1,
+                unit: "%",
+            },
+            requires_reboot: false,
+            description: "Reported battery percentage.",
+        },
+        SettingSpec {
+            key: "suspended",
+            label: "Suspended",
+            group: "State",
+            kind: SettingKind::Bool,
+            requires_reboot: false,
+            description: "Pause or resume insulin delivery.",
+        },
+        SettingSpec {
+            key: "clock_offset_min",
+            label: "Clock offset",
+            group: "State",
+            kind: SettingKind::Int {
+                min: -1440,
+                max: 1440,
+                step: 1,
+                unit: "min",
+            },
+            requires_reboot: false,
+            description: "Simulated pump clock offset relative to board time (negative = behind).",
+        },
+        SettingSpec {
+            key: "max_bolus",
+            label: "Max bolus",
+            group: "Limits",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 80.0,
+                step: 0.5,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Maximum single bolus limit.",
+        },
+        SettingSpec {
+            key: "max_daily",
+            label: "Max daily",
+            group: "Limits",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 300.0,
+                step: 1.0,
+                unit: "U",
+            },
+            requires_reboot: false,
+            description: "Maximum daily total insulin limit.",
+        },
+        SettingSpec {
+            key: "max_basal",
+            label: "Max basal",
+            group: "Limits",
+            kind: SettingKind::Float {
+                min: 0.0,
+                max: 30.0,
+                step: 0.1,
+                unit: "U/h",
+            },
+            requires_reboot: false,
+            description: "Maximum hourly basal rate limit.",
+        },
+        SettingSpec {
+            key: "basal_profile",
+            label: "Active basal profile",
+            group: "Basal",
+            kind: SettingKind::Enum {
+                options: PROFILE_LABELS,
+            },
+            requires_reboot: false,
+            description: "Active basal schedule slot (A\u{2013}D).",
+        },
+        SettingSpec {
+            key: "basal_rates",
+            label: "Basal rates",
+            group: "Basal",
+            kind: SettingKind::Text {
+                max_len: 160,
+                placeholder: "0.50 or 24 comma-separated U/h",
+            },
+            requires_reboot: false,
+            description: "Hourly basal rates for the active profile (1 flat rate or 24 comma-separated U/h).",
+        },
+    ];
+
+    fn parse_serial(s: &str) -> Result<[u8; 10], &'static str> {
+        let trimmed = s.trim();
         let bytes = trimmed.as_bytes();
         if bytes.len() != 10
             || !bytes[0..3].iter().all(|b| b.is_ascii_alphabetic())
             || !bytes[3..8].iter().all(|b| b.is_ascii_digit())
             || !bytes[8..10].iter().all(|b| b.is_ascii_alphabetic())
         {
-            return None;
+            return Err("serial must be 3 letters, 5 digits, 2 letters (e.g. SIM00000AA)");
         }
         let mut out = [0u8; 10];
         for (dst, &src) in out.iter_mut().zip(bytes) {
             *dst = src.to_ascii_uppercase();
         }
-        Some(out)
+        Ok(out)
     }
 
-    fn configured_pairing_code() -> Option<[u8; 6]> {
-        let trimmed = ESPSIM_DANA_PAIRING_CODE.trim();
+    fn parse_pairing_code(s: &str) -> Result<[u8; 6], &'static str> {
+        let trimmed = s.trim();
         let bytes = trimmed.as_bytes();
         if bytes.len() != 6 || !bytes.iter().all(|b| b.is_ascii_digit()) {
-            return None;
+            return Err("pairing_code must be 6 digits");
         }
         let mut out = [0u8; 6];
         out.copy_from_slice(bytes);
-        Some(out)
+        Ok(out)
+    }
+
+    fn configured_serial() -> Option<[u8; 10]> {
+        parse_serial(ESPSIM_DANA_SERIAL).ok()
+    }
+
+    fn configured_pairing_code() -> Option<[u8; 6]> {
+        parse_pairing_code(ESPSIM_DANA_PAIRING_CODE).ok()
     }
 
     /// First-boot identity from build-time defaults, falling back to random.
@@ -123,29 +268,45 @@ mod inner {
         )
     }
 
-    fn parse_basal_rates(spec: &str) -> [u16; 24] {
+    fn parse_basal_rates_strict(spec: &str) -> Result<[u16; 24], &'static str> {
         let mut vals = Vec::new();
         for tok in spec.split(',') {
             let t = tok.trim();
             if t.is_empty() {
-                return [50; 24];
+                return Err("basal_rates contains an empty entry");
             }
-            let Ok(v) = t.parse::<f64>() else {
-                return [50; 24];
-            };
+            let v = t
+                .parse::<f64>()
+                .map_err(|_| "basal_rates entries must be numbers")?;
             if !v.is_finite() || !(0.0..=30.0).contains(&v) {
-                return [50; 24];
+                return Err("basal_rates entries must be 0 to 30 U/h");
             }
             vals.push((v * 100.0).round() as u16);
         }
         if vals.len() == 1 {
-            [vals[0]; 24]
+            Ok([vals[0]; 24])
         } else if vals.len() == 24 {
             let mut out = [0u16; 24];
             out.copy_from_slice(&vals);
-            out
+            Ok(out)
         } else {
-            [50; 24]
+            Err("basal_rates must be 1 flat rate or 24 comma-separated U/h values")
+        }
+    }
+
+    fn parse_basal_rates(spec: &str) -> [u16; 24] {
+        parse_basal_rates_strict(spec).unwrap_or([50; 24])
+    }
+
+    fn format_basal_rates(rates: &[u16; 24]) -> String {
+        if rates.iter().all(|&r| r == rates[0]) {
+            format!("{:.2}", f64::from(rates[0]) / 100.0)
+        } else {
+            rates
+                .iter()
+                .map(|&r| format!("{:.2}", f64::from(r) / 100.0))
+                .collect::<Vec<_>>()
+                .join(",")
         }
     }
 
@@ -424,6 +585,215 @@ mod inner {
         status_json().ok_or("failed to serialize Dana status")
     }
 
+    fn setting_value(p: &DanaPump, key: &str) -> serde_json::Value {
+        let s = p.status();
+        let set = &p.settings;
+        let units = |cu: u32| f64::from(cu) / 100.0;
+        match key {
+            "serial" => serde_json::json!(text(p.name())),
+            "pairing_code" => serde_json::json!(text(p.key())),
+            "reservoir" => serde_json::json!(units(s.reservoir_cu)),
+            "battery" => serde_json::json!(s.battery),
+            "suspended" => serde_json::json!(s.suspended),
+            "clock_offset_min" => serde_json::json!(p.clock_offset_ms() / 60_000),
+            "max_bolus" => serde_json::json!(units(set.max_bolus_cu.into())),
+            "max_daily" => serde_json::json!(units(set.max_daily_cu.into())),
+            "max_basal" => serde_json::json!(units(set.max_basal_cu_h.into())),
+            "basal_profile" => {
+                let idx = usize::from(set.profile).min(PROFILE_LABELS.len() - 1);
+                serde_json::json!(PROFILE_LABELS[idx])
+            }
+            "basal_rates" => {
+                let idx = usize::from(set.profile).min(set.profiles.len() - 1);
+                serde_json::json!(format_basal_rates(&set.profiles[idx]))
+            }
+            _ => serde_json::Value::Null,
+        }
+    }
+
+    fn build_settings_report(p: &DanaPump, restarting: bool) -> DeviceSettingsReport {
+        let settings = SETTINGS
+            .iter()
+            .map(|spec| SettingEntry::from_spec(spec, setting_value(p, spec.key)))
+            .collect();
+        DeviceSettingsReport {
+            device: "dana",
+            settings,
+            restarting,
+        }
+    }
+
+    pub fn settings_json() -> Option<String> {
+        let m = DANA.get()?;
+        let st = m.lock().unwrap();
+        let report = build_settings_report(&st.pump, false);
+        serde_json::to_string(&report).ok()
+    }
+
+    enum PendingSetting {
+        Serial([u8; 10]),
+        PairingCode([u8; 6]),
+        Reservoir(u32),
+        Battery(u8),
+        Suspended(bool),
+        ClockOffsetMin(i64),
+        MaxBolus(u16),
+        MaxDaily(u16),
+        MaxBasal(u16),
+        BasalProfile(u8),
+        BasalRates([u16; 24]),
+    }
+
+    impl PendingSetting {
+        fn order(&self) -> u8 {
+            match self {
+                Self::BasalProfile(_) => 0,
+                Self::MaxBasal(_) => 1,
+                Self::BasalRates(_) => 2,
+                _ => 3,
+            }
+        }
+    }
+
+    fn parse_float_cu(
+        val: &serde_json::Value,
+        max: f64,
+        err: &'static str,
+    ) -> Result<u16, &'static str> {
+        let u = val.as_f64().ok_or(err)?;
+        if !u.is_finite() || !(0.0..=max).contains(&u) {
+            return Err(err);
+        }
+        Ok((u * 100.0).round() as u16)
+    }
+
+    pub fn set_settings(body: &str) -> Result<String, &'static str> {
+        let m = DANA.get().ok_or("the board is not a Dana-i")?;
+        let patch = parse_settings_patch(body)?;
+        let mut pending = Vec::with_capacity(patch.len());
+        for (key, val) in patch {
+            let item = match key.as_str() {
+                "serial" => {
+                    let s = val.as_str().ok_or("serial must be a string")?;
+                    PendingSetting::Serial(parse_serial(s)?)
+                }
+                "pairing_code" => {
+                    let s = val.as_str().ok_or("pairing_code must be a string")?;
+                    PendingSetting::PairingCode(parse_pairing_code(s)?)
+                }
+                "reservoir" => {
+                    let cu = parse_float_cu(&val, 300.0, "reservoir is 0 to 300 U")?;
+                    PendingSetting::Reservoir(cu.into())
+                }
+                "battery" => {
+                    let p = val
+                        .as_i64()
+                        .filter(|p| (0..=100).contains(p))
+                        .ok_or("battery is 0 to 100")?;
+                    PendingSetting::Battery(p as u8)
+                }
+                "suspended" => {
+                    let on = val.as_bool().ok_or("suspended must be true or false")?;
+                    PendingSetting::Suspended(on)
+                }
+                "clock_offset_min" => {
+                    let min = val
+                        .as_i64()
+                        .filter(|m| (-1440..=1440).contains(m))
+                        .ok_or("clock_offset_min is -1440 to 1440")?;
+                    PendingSetting::ClockOffsetMin(min)
+                }
+                "max_bolus" => {
+                    let cu = parse_float_cu(&val, 80.0, "max_bolus is 0 to 80 U")?;
+                    PendingSetting::MaxBolus(cu)
+                }
+                "max_daily" => {
+                    let cu = parse_float_cu(&val, 300.0, "max_daily is 0 to 300 U")?;
+                    PendingSetting::MaxDaily(cu)
+                }
+                "max_basal" => {
+                    let cu = parse_float_cu(&val, 30.0, "max_basal is 0 to 30 U/h")?;
+                    PendingSetting::MaxBasal(cu)
+                }
+                "basal_profile" => {
+                    let s = val.as_str().ok_or("basal_profile must be A, B, C, or D")?;
+                    let idx = PROFILE_LABELS
+                        .iter()
+                        .position(|&opt| opt.eq_ignore_ascii_case(s.trim()))
+                        .ok_or("basal_profile must be A, B, C, or D")?;
+                    PendingSetting::BasalProfile(idx as u8)
+                }
+                "basal_rates" => {
+                    let s = val.as_str().ok_or("basal_rates must be a string")?;
+                    PendingSetting::BasalRates(parse_basal_rates_strict(s)?)
+                }
+                _ => return Err("unknown Dana setting"),
+            };
+            pending.push(item);
+        }
+
+        // Apply basal_profile before max_basal before basal_rates so the active
+        // profile slot and max_basal floor interact predictably in batch patches.
+        pending.sort_by_key(PendingSetting::order);
+
+        let mut needs_reboot = false;
+        let report = {
+            let mut st = m.lock().unwrap();
+            st.pump.tick(json_util::now_ms());
+            for item in pending {
+                match item {
+                    PendingSetting::Serial(name) => {
+                        if *st.pump.name() != name {
+                            st.pump.set_name(name);
+                            needs_reboot = true;
+                        }
+                    }
+                    PendingSetting::PairingCode(key) => {
+                        if *st.pump.key() != key {
+                            st.pump.set_key(key);
+                            needs_reboot = true;
+                        }
+                    }
+                    PendingSetting::Reservoir(cu) => st.pump.set_reservoir(cu),
+                    PendingSetting::Battery(p) => st.pump.set_battery(p),
+                    PendingSetting::Suspended(on) => {
+                        if on != st.pump.status().suspended {
+                            if on {
+                                st.pump.suspend();
+                            } else {
+                                st.pump.resume();
+                            }
+                        }
+                    }
+                    PendingSetting::ClockOffsetMin(min) => {
+                        st.pump.set_clock_offset_ms(min * 60_000);
+                    }
+                    PendingSetting::MaxBolus(cu) => st.pump.settings.max_bolus_cu = cu,
+                    PendingSetting::MaxDaily(cu) => st.pump.settings.max_daily_cu = cu,
+                    PendingSetting::MaxBasal(cu) => st.pump.settings.max_basal_cu_h = cu,
+                    PendingSetting::BasalProfile(idx) => st.pump.settings.profile = idx,
+                    PendingSetting::BasalRates(rates) => {
+                        let idx = usize::from(st.pump.settings.profile)
+                            .min(st.pump.settings.profiles.len() - 1);
+                        st.pump.settings.profiles[idx] = rates;
+                        if let Some(&max_rate) = rates.iter().max() {
+                            st.pump.settings.max_basal_cu_h =
+                                st.pump.settings.max_basal_cu_h.max(max_rate);
+                        }
+                    }
+                }
+            }
+            st.dirty = true;
+            build_settings_report(&st.pump, needs_reboot)
+        };
+        flush_state(true);
+        if needs_reboot {
+            crate::ble::forget_half(false, "Dana-i");
+            crate::http::restart_soon();
+        }
+        serde_json::to_string(&report).map_err(|_| "failed to serialize Dana settings")
+    }
+
     pub fn display_status(s: &mut SimStatus) {
         let Some(m) = DANA.get() else {
             return;
@@ -464,7 +834,15 @@ mod stub {
     pub fn command(_body: &str) -> Result<String, &'static str> {
         Err("this build has no Dana-i")
     }
+
+    pub fn settings_json() -> Option<String> {
+        None
+    }
+
+    pub fn set_settings(_body: &str) -> Result<String, &'static str> {
+        Err("this build has no Dana-i")
+    }
 }
 
 #[cfg(not(feature = "pump-dana"))]
-pub use stub::{command, flush, status_json};
+pub use stub::{command, flush, set_settings, settings_json, status_json};

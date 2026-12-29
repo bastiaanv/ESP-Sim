@@ -399,6 +399,21 @@ fn event_history_returns_the_newest_200() {
 }
 
 #[test]
+fn set_name_and_key_persist_across_save_load() {
+    let mut p = Phone::new();
+    let new_name = *b"SIM54321XY";
+    let new_key = *b"654321";
+    p.pump.set_name(new_name);
+    p.pump.set_key(new_key);
+    assert_eq!(p.pump.name(), &new_name);
+    assert_eq!(p.pump.key(), &new_key);
+
+    let restored = DanaPump::load(&p.pump.save(16)).expect("loads");
+    assert_eq!(restored.name(), &new_name);
+    assert_eq!(restored.key(), &new_key);
+}
+
+#[test]
 fn dates() {
     for secs in [946_684_800, 1_899_367_200, 1_835_434_799, 2_524_607_999] {
         assert_eq!(time::from_bytes(&time::to_bytes(secs)), Some(secs));

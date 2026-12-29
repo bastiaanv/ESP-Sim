@@ -211,8 +211,16 @@ impl DanaPump {
         &self.name
     }
 
+    pub fn set_name(&mut self, name: [u8; 10]) {
+        self.name = name;
+    }
+
     pub fn key(&self) -> &[u8; 6] {
         &self.key
+    }
+
+    pub fn set_key(&mut self, key: [u8; 6]) {
+        self.key = key;
     }
 
     pub fn status(&self) -> Status {

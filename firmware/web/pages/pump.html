@@ -25,6 +25,14 @@
     #podPanel > .muted, #ypsoPanel > .muted, #medtrumPanel > .muted, #tandemPanel > .muted, #danaPanel > .muted,
     section[aria-labelledby="mh-hist"], section[aria-labelledby="ph-comms"] { column-span:all; }
   }
+  .ds-groups { display:grid; gap:16px; }
+  @media (min-width:900px) { .ds-groups { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  .ds-group { display:grid; gap:10px; align-content:start; }
+  .ds-group h3 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  .ds-item { display:grid; gap:4px; }
+  .ds-label { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--fg); margin:0; }
+  .ds-check { display:flex; align-items:center; gap:8px; font-size:14px; color:var(--fg); margin:0; }
+  .ds-badge { font-size:11px; font-weight:600; padding:1px 6px; border-radius:999px; background:rgba(245,158,11,.18); color:var(--warn); }
 {{PUMP_EXTRA_CSS}}
 </style>
 </head>
@@ -54,6 +62,17 @@
     </section>
   </div>
 {{PUMP_PANELS_HTML}}
+  <section class="card" id="devSettingsCard" hidden>
+    <div class="row" style="align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">Device settings</h2>
+      <div style="flex:0"><span class="chip" id="devSettingsDev"></span></div>
+    </div>
+    <div id="devSettingsBody" class="ds-groups"></div>
+    <div class="actions">
+      <button type="button" class="primary" id="devSettingsApply">Apply settings</button>
+      <button type="button" id="devSettingsReload">Reload</button>
+    </div>
+  </section>
 </main>
 <footer>For development use only — test equipment. Simulated pumps deliver nothing; never use them for therapy.</footer>
 <script>
@@ -137,7 +156,156 @@
       setHidden('medtrumPanel', p !== 'medtrum');
       setHidden('tandemPanel', p !== 'tandem');
       setHidden('danaPanel', p !== 'dana');
+      loadDeviceSettings();
     }
+    let dsOrig = {}, dsSpecs = {}, dsInputs = {};
+    function readDsInput(spec, el){
+      if (spec.type === 'bool') return !!el.checked;
+      if (spec.type === 'int' || spec.type === 'float') return Number(el.value);
+      return String(el.value);
+    }
+    function renderDeviceSettings(data){
+      const card = $('devSettingsCard');
+      const body = $('devSettingsBody');
+      const devChip = $('devSettingsDev');
+      if (!card || !body) return;
+      const list = data && Array.isArray(data.settings) ? data.settings : [];
+      if (!list.length) { card.hidden = true; return; }
+      card.hidden = false;
+      if (devChip) devChip.textContent = data.device || '';
+      dsOrig = {}; dsSpecs = {}; dsInputs = {};
+      while (body.firstChild) body.removeChild(body.firstChild);
+      const groups = new Map();
+      for (const spec of list) {
+        const g = spec.group || 'General';
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(spec);
+      }
+      for (const [gName, items] of groups) {
+        const box = document.createElement('div');
+        box.className = 'ds-group';
+        const h = document.createElement('h3');
+        h.textContent = gName;
+        box.appendChild(h);
+        for (const spec of items) {
+          dsOrig[spec.key] = spec.value;
+          dsSpecs[spec.key] = spec;
+          const wrap = document.createElement('div');
+          wrap.className = 'ds-item';
+          const id = 'ds_' + spec.key;
+          let input;
+          if (spec.type === 'bool') {
+            const lbl = document.createElement('label');
+            lbl.className = 'ds-check';
+            lbl.htmlFor = id;
+            input = document.createElement('input');
+            input.type = 'checkbox';
+            input.id = id;
+            input.checked = !!spec.value;
+            lbl.appendChild(input);
+            const span = document.createElement('span');
+            span.textContent = spec.label;
+            lbl.appendChild(span);
+            if (spec.requires_reboot) {
+              const b = document.createElement('span');
+              b.className = 'ds-badge';
+              b.textContent = 'reboot';
+              lbl.appendChild(b);
+            }
+            wrap.appendChild(lbl);
+          } else {
+            const lbl = document.createElement('label');
+            lbl.className = 'ds-label';
+            lbl.htmlFor = id;
+            const unitTxt = spec.unit ? ' (' + spec.unit + ')' : '';
+            const span = document.createElement('span');
+            span.textContent = spec.label + unitTxt;
+            lbl.appendChild(span);
+            if (spec.requires_reboot) {
+              const b = document.createElement('span');
+              b.className = 'ds-badge';
+              b.textContent = 'reboot';
+              lbl.appendChild(b);
+            }
+            wrap.appendChild(lbl);
+            if (spec.type === 'enum') {
+              input = document.createElement('select');
+              input.id = id;
+              for (const optVal of (spec.options || [])) {
+                const o = document.createElement('option');
+                o.value = optVal;
+                o.textContent = optVal;
+                if (String(spec.value) === String(optVal)) o.selected = true;
+                input.appendChild(o);
+              }
+            } else if (spec.type === 'int' || spec.type === 'float') {
+              input = document.createElement('input');
+              input.type = 'number';
+              input.id = id;
+              if (spec.min != null) input.min = String(spec.min);
+              if (spec.max != null) input.max = String(spec.max);
+              if (spec.step != null) input.step = String(spec.step);
+              input.value = spec.value != null ? String(spec.value) : '';
+            } else {
+              input = document.createElement('input');
+              input.type = 'text';
+              input.id = id;
+              if (spec.max_len != null) input.maxLength = spec.max_len;
+              if (spec.placeholder) input.placeholder = spec.placeholder;
+              input.value = spec.value != null ? String(spec.value) : '';
+            }
+            wrap.appendChild(input);
+          }
+          dsInputs[spec.key] = input;
+          if (spec.description) {
+            const desc = document.createElement('div');
+            desc.className = 'muted';
+            desc.textContent = spec.description;
+            wrap.appendChild(desc);
+          }
+          box.appendChild(wrap);
+        }
+        body.appendChild(box);
+      }
+    }
+    async function loadDeviceSettings(){
+      try {
+        const r = await fetch('/device/settings');
+        if (!r.ok) return;
+        renderDeviceSettings(await r.json());
+      } catch (e) {}
+    }
+    const dsReload = $('devSettingsReload');
+    if (dsReload) dsReload.onclick = () => loadDeviceSettings();
+    const dsApply = $('devSettingsApply');
+    if (dsApply) dsApply.onclick = async () => {
+      const values = {};
+      let rebootNeeded = false;
+      for (const key of Object.keys(dsSpecs)) {
+        const spec = dsSpecs[key];
+        const nextVal = readDsInput(spec, dsInputs[key]);
+        if (nextVal !== dsOrig[key]) {
+          values[key] = nextVal;
+          if (spec.requires_reboot) rebootNeeded = true;
+        }
+      }
+      if (!Object.keys(values).length) { toast('No changes to apply'); return; }
+      if (rebootNeeded && !sure('Changing settings marked reboot forgets Bluetooth bonds and restarts the board. Tap again to confirm.')) return;
+      try {
+        const r = await fetch('/device/settings', {
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({values})
+        });
+        const t = await r.text();
+        if (!r.ok) throw new Error(t.trim());
+        const resp = JSON.parse(t);
+        renderDeviceSettings(resp);
+        toast(resp.restarting ? 'Settings saved — restarting board…' : 'Settings saved');
+      } catch (e) {
+        toast('Failed — ' + e.message, true);
+      }
+    };
     async function applyCapabilities(){
       try {
         const caps = await (await fetch('/capabilities')).json();

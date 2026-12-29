@@ -10,6 +10,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use espsim_core::capabilities::{CgmKind, Chip, PumpKind};
+pub use espsim_core::settings::{SettingKind, SettingSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -80,6 +81,66 @@ pub struct HelloResponse {
     pub commands: Vec<String>,
 }
 
+/// Flattened runtime setting descriptor paired with its current value.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SettingEntry {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+    pub requires_reboot: bool,
+    pub description: &'static str,
+    pub value: Value,
+}
+
+impl SettingEntry {
+    pub fn from_spec(spec: &SettingSpec, value: Value) -> Self {
+        Self {
+            key: spec.key,
+            label: spec.label,
+            group: spec.group,
+            kind: spec.kind,
+            requires_reboot: spec.requires_reboot,
+            description: spec.description,
+            value,
+        }
+    }
+}
+
+/// Response payload for `GET /device/settings` and `POST /device/settings`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DeviceSettingsReport {
+    pub device: &'static str,
+    pub settings: Vec<SettingEntry>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub restarting: bool,
+}
+
+/// Parse either `{"key":"...","value":...}` or `{"values":{"k":v,...}}`.
+pub fn parse_settings_patch(body: &str) -> Result<Vec<(String, Value)>, &'static str> {
+    let val: Value = serde_json::from_str(body).map_err(|_| "bad json")?;
+    let obj = val
+        .as_object()
+        .ok_or("want {\"key\":..., \"value\":...} or {\"values\":{...}}")?;
+    if let Some(values) = obj.get("values") {
+        let map = values.as_object().ok_or("values must be an object")?;
+        if map.is_empty() {
+            return Err("values must not be empty");
+        }
+        return Ok(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    }
+    if let Some(key_val) = obj.get("key") {
+        let key = key_val
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("key must be a non-empty string")?;
+        let value = obj.get("value").ok_or("missing value")?;
+        return Ok(alloc::vec![(String::from(key), value.clone())]);
+    }
+    Err("want {\"key\":..., \"value\":...} or {\"values\":{...}}")
+}
+
 /// Unified internal command route shared by HTTP endpoints and USB serial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandRoute {
@@ -103,6 +164,8 @@ pub enum CommandRoute {
     SettingsForget,
     SettingsReboot,
     SettingsPump,
+    DeviceSettingsGet,
+    DeviceSettingsSet,
     TzGet,
     TzSet,
     LogRead,
@@ -133,6 +196,8 @@ impl CommandRoute {
             "forget" | "settings.forget" => Self::SettingsForget,
             "reboot" | "settings.reboot" => Self::SettingsReboot,
             "settings.pump" => Self::SettingsPump,
+            "device.settings.get" => Self::DeviceSettingsGet,
+            "device.settings.set" => Self::DeviceSettingsSet,
             "tz.get" => Self::TzGet,
             "tz.set" => Self::TzSet,
             "log" => Self::LogRead,
@@ -163,6 +228,8 @@ impl CommandRoute {
             ("POST", "/settings/forget") => Self::SettingsForget,
             ("POST", "/settings/reboot") => Self::SettingsReboot,
             ("POST", "/settings/pump") => Self::SettingsPump,
+            ("GET", "/device/settings") => Self::DeviceSettingsGet,
+            ("POST", "/device/settings") => Self::DeviceSettingsSet,
             ("GET", "/tz") => Self::TzGet,
             ("POST", "/tz") => Self::TzSet,
             ("GET", "/log") => Self::LogRead,
@@ -194,6 +261,8 @@ impl CommandRoute {
             "settings.forget",
             "settings.reboot",
             "settings.pump",
+            "device.settings.get",
+            "device.settings.set",
             "wifi.set",
             "tz.get",
             "tz.set",
@@ -409,8 +478,152 @@ mod tests {
             CommandRoute::DanaCommand
         );
         assert_eq!(
+            CommandRoute::from_http("GET", "/device/settings"),
+            CommandRoute::from_usb_cmd("device.settings.get")
+        );
+        assert_eq!(
+            CommandRoute::from_http("GET", "/device/settings"),
+            CommandRoute::DeviceSettingsGet
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/device/settings"),
+            CommandRoute::from_usb_cmd("device.settings.set")
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/device/settings"),
+            CommandRoute::DeviceSettingsSet
+        );
+        assert_eq!(
             CommandRoute::from_http("GET", "/nope"),
             CommandRoute::Unknown
         );
+    }
+
+    #[test]
+    fn device_settings_report_serializes_flat_schema() {
+        let specs = [
+            SettingSpec {
+                key: "suspended",
+                label: "Suspended",
+                group: "State",
+                kind: SettingKind::Bool,
+                requires_reboot: false,
+                description: "Pause delivery.",
+            },
+            SettingSpec {
+                key: "battery",
+                label: "Battery",
+                group: "State",
+                kind: SettingKind::Int {
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                    unit: "%",
+                },
+                requires_reboot: false,
+                description: "Battery percent.",
+            },
+            SettingSpec {
+                key: "reservoir",
+                label: "Reservoir",
+                group: "State",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 300.0,
+                    step: 0.1,
+                    unit: "U",
+                },
+                requires_reboot: false,
+                description: "Reservoir units.",
+            },
+            SettingSpec {
+                key: "serial",
+                label: "Serial",
+                group: "Identity",
+                kind: SettingKind::Text {
+                    max_len: 10,
+                    placeholder: "SIM00000AA",
+                },
+                requires_reboot: true,
+                description: "Advertised name.",
+            },
+            SettingSpec {
+                key: "basal_profile",
+                label: "Profile",
+                group: "Basal",
+                kind: SettingKind::Enum {
+                    options: &["A", "B", "C", "D"],
+                },
+                requires_reboot: false,
+                description: "Active profile.",
+            },
+        ];
+        let entries = vec![
+            SettingEntry::from_spec(&specs[0], serde_json::json!(false)),
+            SettingEntry::from_spec(&specs[1], serde_json::json!(85)),
+            SettingEntry::from_spec(&specs[2], serde_json::json!(120.5)),
+            SettingEntry::from_spec(&specs[3], serde_json::json!("SIM00000AA")),
+            SettingEntry::from_spec(&specs[4], serde_json::json!("A")),
+        ];
+        let report = DeviceSettingsReport {
+            device: "dana",
+            settings: entries.clone(),
+            restarting: false,
+        };
+        let v: Value = serde_json::to_value(&report).unwrap();
+        assert_eq!(v["device"], "dana");
+        assert!(v.get("restarting").is_none());
+        assert_eq!(v["settings"][0]["type"], "bool");
+        assert_eq!(v["settings"][0]["value"], false);
+        assert_eq!(v["settings"][1]["type"], "int");
+        assert_eq!(v["settings"][1]["min"], 0);
+        assert_eq!(v["settings"][1]["max"], 100);
+        assert_eq!(v["settings"][1]["unit"], "%");
+        assert_eq!(v["settings"][2]["type"], "float");
+        assert_eq!(v["settings"][2]["step"], 0.1);
+        assert_eq!(v["settings"][3]["type"], "text");
+        assert_eq!(v["settings"][3]["max_len"], 10);
+        assert_eq!(v["settings"][3]["requires_reboot"], true);
+        assert_eq!(v["settings"][4]["type"], "enum");
+        assert_eq!(
+            v["settings"][4]["options"],
+            serde_json::json!(["A", "B", "C", "D"])
+        );
+
+        let restarting_report = DeviceSettingsReport {
+            device: "dana",
+            settings: entries,
+            restarting: true,
+        };
+        let vr: Value = serde_json::to_value(&restarting_report).unwrap();
+        assert_eq!(vr["restarting"], true);
+    }
+
+    #[test]
+    fn parse_settings_patch_single_batch_and_errors() {
+        let single = parse_settings_patch(r#"{"key":"battery","value":75}"#).unwrap();
+        assert_eq!(
+            single,
+            vec![(String::from("battery"), serde_json::json!(75))]
+        );
+
+        let mut batch =
+            parse_settings_patch(r#"{"values":{"battery":75,"suspended":true}}"#).unwrap();
+        batch.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            batch,
+            vec![
+                (String::from("battery"), serde_json::json!(75)),
+                (String::from("suspended"), serde_json::json!(true)),
+            ]
+        );
+
+        assert!(parse_settings_patch("not json").is_err());
+        assert!(parse_settings_patch(r#"[]"#).is_err());
+        assert!(parse_settings_patch(r#"{"values":[]}"#).is_err());
+        assert!(parse_settings_patch(r#"{"values":{}}"#).is_err());
+        assert!(parse_settings_patch(r#"{"key":"","value":1}"#).is_err());
+        assert!(parse_settings_patch(r#"{"key":"battery"}"#).is_err());
+        assert!(parse_settings_patch(r#"{"foo":"bar"}"#).is_err());
     }
 }

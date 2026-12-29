@@ -46,6 +46,17 @@ fn err(status: u16, msg: impl Into<String>) -> RouteResponse {
     }
 }
 
+fn pump_slug(pump: u8) -> &'static str {
+    match pump {
+        PUMP_POD => "pod",
+        PUMP_YPSO => "ypso",
+        PUMP_MEDTRUM => "medtrum",
+        PUMP_TANDEM => "tandem",
+        PUMP_DANA => "dana",
+        _ => "none",
+    }
+}
+
 fn handle_pump_select(body: &str) -> RouteResponse {
     let Some(v) = json_util::parse_json_obj(body) else {
         return err(400, "bad json");
@@ -327,6 +338,29 @@ pub fn handle_route(route: CommandRoute, body: &str, query: Option<RouteQuery>) 
         CommandRoute::SettingsReboot => {
             crate::http::restart_soon();
             RouteResponse::Json("{\"restarting\":true}".to_string())
+        }
+        CommandRoute::DeviceSettingsGet => {
+            if bp == PUMP_DANA {
+                match crate::dana_app::settings_json() {
+                    Some(s) => RouteResponse::Json(s),
+                    None => err(500, "dana not running"),
+                }
+            } else {
+                RouteResponse::Json(format!(
+                    "{{\"device\":{},\"settings\":[]}}",
+                    json_util::json_escape(pump_slug(bp))
+                ))
+            }
+        }
+        CommandRoute::DeviceSettingsSet => {
+            if bp == PUMP_DANA {
+                match crate::dana_app::set_settings(body) {
+                    Ok(s) => RouteResponse::Json(s),
+                    Err(e) => err(400, e),
+                }
+            } else {
+                err(400, "this device has no declarative settings yet")
+            }
         }
         CommandRoute::TzGet => RouteResponse::Json(tz_json()),
         CommandRoute::TzSet => {

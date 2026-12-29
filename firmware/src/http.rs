@@ -260,7 +260,12 @@ extern "C" fn route_dispatch_handler(req: *mut sys::httpd_req_t) -> sys::esp_err
     let method = req_method_str(req);
     let route = CommandRoute::from_http(method, &uri);
     let body = if method == "POST" {
-        match read_body(req, 512) {
+        let max_body = if route == CommandRoute::DeviceSettingsSet {
+            2048
+        } else {
+            512
+        };
+        match read_body(req, max_body) {
             Some(b) => b,
             None => return send_err(req, 400, "bad request body"),
         }
@@ -546,6 +551,18 @@ pub fn start() {
     reg(
         server,
         c"/settings/pump",
+        post,
+        Some(route_dispatch_handler),
+    );
+    reg(
+        server,
+        c"/device/settings",
+        get,
+        Some(route_dispatch_handler),
+    );
+    reg(
+        server,
+        c"/device/settings",
         post,
         Some(route_dispatch_handler),
     );
