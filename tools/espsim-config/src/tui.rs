@@ -235,6 +235,10 @@ impl App {
                 }
             }
             ConfirmAction::Flash => {
+                if let Some(warn) = self.chip_mismatch_warning() {
+                    self.status = format!("Flash blocked: {warn} Press d to re-probe.");
+                    return false;
+                }
                 let needs_build = board::build_state(&self.cfg) != board::BuildState::Current;
                 if !errors.is_empty() || (needs_build && overflow) {
                     self.status = "Fix validation/budget errors before flashing".into();
@@ -243,14 +247,9 @@ impl App {
             }
             ConfirmAction::FactoryReset => unreachable!(),
         }
-        let yes_selected = match action {
-            ConfirmAction::Flash => self.chip_mismatch_warning().is_none(),
-            ConfirmAction::Build => true,
-            ConfirmAction::FactoryReset => unreachable!(),
-        };
         self.confirm = Some(ConfirmModal {
             action,
-            yes_selected,
+            yes_selected: true,
         });
         true
     }
@@ -848,12 +847,6 @@ fn draw_confirm_modal(
                     .map(|p| p.port.as_str())
                     .unwrap_or("auto-detect");
                 lines.push(Line::from(format!("port: {port_label}")));
-                if let Some(warn) = app.chip_mismatch_warning() {
-                    lines.push(Line::from(Span::styled(
-                        format!("WARNING: {warn}"),
-                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-                    )));
-                }
                 let note = match board::build_state(&app.cfg) {
                     board::BuildState::Current => "plan: flash existing ELF (NVS preserved)",
                     board::BuildState::Missing => {
@@ -1971,7 +1964,7 @@ mod tests {
     }
 
     #[test]
-    fn chip_mismatch_warning_and_flash_confirm_default() {
+    fn chip_mismatch_warns_allows_build_and_blocks_flash() {
         let mut app = test_app(SimConfig::preset_all_s3());
         app.apply_probe(BoardProbe {
             port: "/dev/cu.usbmodem101".into(),
@@ -1984,7 +1977,7 @@ mod tests {
         });
         assert!(app.chip_mismatch_warning().is_none());
 
-        // Swapping target chip is NOT blocked, but warns and defaults Flash to No.
+        // Swapping target chip and building stay unlocked, but flashing is blocked.
         select_item(&mut app, ItemKind::Field(Field::Chip));
         app.activate();
         assert_eq!(app.cfg.chip, Chip::Esp32C3);
@@ -1994,17 +1987,14 @@ mod tests {
         assert!(warn.contains("esp32s3"));
         assert!(warn.contains("esp32c3"));
 
-        assert!(app.open_confirm(ConfirmAction::Flash));
-        assert_eq!(
-            app.confirm,
-            Some(ConfirmModal {
-                action: ConfirmAction::Flash,
-                yes_selected: false,
-            })
-        );
+        assert!(app.open_confirm(ConfirmAction::Build));
         app.handle_confirm_key(KeyCode::Esc);
 
-        // Switching back clears the mismatch warning and restores Flash default Yes.
+        assert!(!app.open_confirm(ConfirmAction::Flash));
+        assert!(app.confirm.is_none());
+        assert!(app.status.contains("Flash blocked"));
+
+        // Switching back clears the mismatch warning and allows flashing.
         app.activate();
         assert_eq!(app.cfg.chip, Chip::Esp32S3);
         assert!(app.chip_mismatch_warning().is_none());
