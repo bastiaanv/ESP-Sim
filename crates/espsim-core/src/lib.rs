@@ -6,6 +6,7 @@
 
 pub mod adv_watch;
 pub mod bond_half;
+pub mod build_consts;
 pub mod capabilities;
 pub mod dns_answer;
 pub mod portal;

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use espsim_core::build_consts::{self, ConstOwner};
 use serde::Serialize;
 
 use crate::config::SimConfig;
@@ -73,54 +74,11 @@ pub fn build_plan(cfg: &SimConfig) -> BuildPlan {
     ];
 
     let mut env = BTreeMap::new();
-    env.insert("ESPSIM_TZ".into(), cfg.board.tz.clone());
-    env.insert(
-        "ESPSIM_AP_SSID_PREFIX".into(),
-        cfg.board.ap_ssid_prefix.clone(),
-    );
-    env.insert("ESPSIM_AP_PASSWORD".into(), cfg.board.ap_password.clone());
-    env.insert(
-        "ESPSIM_WIFI_JOIN_TIMEOUT".into(),
-        cfg.board.wifi_join_timeout_s.to_string(),
-    );
-    env.insert("ESPSIM_LOG_KB".into(), cfg.board.log_kb.to_string());
-    env.insert(
-        "ESPSIM_TANDEM_HISTORY".into(),
-        cfg.board.tandem_history.to_string(),
-    );
-    env.insert(
-        "ESPSIM_MEDTRUM_MODEL".into(),
-        cfg.board.medtrum_default_model.as_str().into(),
-    );
-    env.insert(
-        "ESPSIM_DANA_SERIAL".into(),
-        cfg.board.dana_serial.trim().to_ascii_uppercase(),
-    );
-    env.insert(
-        "ESPSIM_DANA_PAIRING_CODE".into(),
-        cfg.board.dana_pairing_code.trim().into(),
-    );
-    env.insert(
-        "ESPSIM_DANA_RESERVOIR_U".into(),
-        cfg.board.dana_reservoir_u.to_string(),
-    );
-    env.insert(
-        "ESPSIM_DANA_BASAL_PROFILE".into(),
-        cfg.board.dana_basal_profile.as_str().into(),
-    );
-    env.insert(
-        "ESPSIM_DANA_BASAL_RATES".into(),
-        cfg.board.dana_basal_rates.trim().into(),
-    );
-    if cfg.features.display {
-        env.insert(
-            "ESPSIM_DISPLAY_SDA".into(),
-            cfg.features.display_sda.to_string(),
-        );
-        env.insert(
-            "ESPSIM_DISPLAY_SCL".into(),
-            cfg.features.display_scl.to_string(),
-        );
+    for spec in build_consts::ALL {
+        if spec.owner == ConstOwner::Display && !cfg.features.display {
+            continue;
+        }
+        env.insert(spec.env_var.into(), cfg.get_const(spec));
     }
     if let Some(ref replay) = cfg.cgms.air_replay_path {
         if let Some(dir) = replay.parent() {

@@ -15,6 +15,7 @@ use std::process::Command;
 
 use anyhow::{bail, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use espsim_core::build_consts::{self, ConstKind};
 use espsim_core::capabilities::Chip;
 
 use crate::budget::BudgetStatus;
@@ -124,6 +125,9 @@ struct ConfigureArgs {
     /// Default Dana-i basal rate(s) in U/h (1 flat value or 24 comma-separated values)
     #[arg(long)]
     dana_basal_rates: Option<String>,
+    /// Override any compile-time constant from the registry (KEY=VALUE or ESPSIM_*=VALUE)
+    #[arg(long = "const", value_name = "KEY=VALUE")]
+    consts: Vec<String>,
     #[arg(short, long, default_value = DEFAULT_CONFIG_PATH)]
     output: PathBuf,
 }
@@ -148,6 +152,11 @@ enum Commands {
     PrintFeatures {
         #[arg(default_value = DEFAULT_CONFIG_PATH)]
         path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List all declarative compile-time ESPSIM_* constants
+    ListConstants {
         #[arg(long)]
         json: bool,
     },
@@ -235,6 +244,7 @@ fn main() -> Result<()> {
                 dana_reservoir,
                 dana_basal_profile,
                 dana_basal_rates,
+                consts,
                 output,
             } = *args;
             let chip: Chip = chip.into();
@@ -316,6 +326,16 @@ fn main() -> Result<()> {
             if let Some(rates) = dana_basal_rates {
                 cfg.board.dana_basal_rates = rates.trim().to_string();
             }
+            for item in consts {
+                let Some((k, v)) = item.split_once('=') else {
+                    bail!("invalid --const '{item}' (expected KEY=VALUE)");
+                };
+                let key = k.trim();
+                let Some(spec) = build_consts::find(key) else {
+                    bail!("unknown compile-time constant '{key}' (run `espsim-config list-constants`)");
+                };
+                cfg.set_const(spec, v).map_err(anyhow::Error::msg)?;
+            }
             let (errors, warnings) = cfg.validate();
             for w in &warnings {
                 eprintln!("warning: {w}");
@@ -381,6 +401,49 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else {
                 println!("{}", plan.cargo_args.join(" "));
+            }
+            Ok(())
+        }
+        Some(Commands::ListConstants { json }) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(build_consts::ALL)?);
+            } else {
+                for spec in build_consts::ALL {
+                    let kind = match spec.kind {
+                        ConstKind::Int { min, max, unit } => {
+                            if unit.is_empty() {
+                                format!("int({min}..={max})")
+                            } else {
+                                format!("int({min}..={max} {unit})")
+                            }
+                        }
+                        ConstKind::Enum { options } => format!("enum({})", options.join("|")),
+                        ConstKind::Text {
+                            max_len,
+                            allow_empty,
+                            ..
+                        } => {
+                            if allow_empty {
+                                format!("text(0..={max_len})")
+                            } else {
+                                format!("text(1..={max_len})")
+                            }
+                        }
+                    };
+                    let def = if spec.default_s3 == spec.default_c3 {
+                        if spec.default_s3.is_empty() {
+                            "\"\"".to_string()
+                        } else {
+                            spec.default_s3.to_string()
+                        }
+                    } else {
+                        format!("s3={}, c3={}", spec.default_s3, spec.default_c3)
+                    };
+                    println!(
+                        "{:<26} {:<22} {:<20} default: {}",
+                        spec.env_var, spec.key, kind, def
+                    );
+                }
             }
             Ok(())
         }
@@ -698,5 +761,42 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("dana_pairing_code")));
         assert!(errs.iter().any(|e| e.contains("dana_reservoir_u")));
         assert!(errs.iter().any(|e| e.contains("dana_basal_rates")));
+    }
+
+    #[test]
+    fn build_consts_get_set_cycle_and_toml_roundtrip() {
+        let mut cfg = SimConfig::preset_all_s3();
+        let res_spec = build_consts::find("dana.reservoir_u").unwrap();
+        assert_eq!(cfg.get_const(res_spec), "300");
+        assert_eq!(cfg.set_const(res_spec, "180").unwrap(), "180");
+        assert_eq!(cfg.board.dana_reservoir_u, 180);
+        assert!(cfg.set_const(res_spec, "500").is_err());
+
+        let sn_spec = build_consts::find("ESPSIM_DANA_SERIAL").unwrap();
+        assert_eq!(cfg.display_const(sn_spec), "(random)");
+        assert_eq!(cfg.set_const(sn_spec, "sim12345zz").unwrap(), "SIM12345ZZ");
+        assert_eq!(cfg.board.dana_serial, "SIM12345ZZ");
+        assert!(cfg.set_const(sn_spec, "BAD").is_err());
+
+        let model_spec = build_consts::find("medtrum.model").unwrap();
+        assert_eq!(cfg.display_const(model_spec), "200U (4A12D828)");
+        assert_eq!(cfg.cycle_enum_const(model_spec).as_deref(), Some("300U"));
+        assert_eq!(cfg.board.medtrum_default_model, MedtrumModel::U300);
+
+        let prof_spec = build_consts::find("dana.basal_profile").unwrap();
+        assert_eq!(cfg.cycle_enum_const(prof_spec).as_deref(), Some("B"));
+        assert_eq!(cfg.board.dana_basal_profile, DanaProfile::B);
+
+        // Optional generic [constants] map survives TOML round-trip, and stays
+        // omitted when empty.
+        let s_empty = toml::to_string_pretty(&cfg).unwrap();
+        assert!(!s_empty.contains("[constants]"));
+        cfg.constants.insert("custom.flag".into(), "1".into());
+        let s_with = toml::to_string_pretty(&cfg).unwrap();
+        let decoded: SimConfig = toml::from_str(&s_with).unwrap();
+        assert_eq!(
+            decoded.constants.get("custom.flag").map(String::as_str),
+            Some("1")
+        );
     }
 }

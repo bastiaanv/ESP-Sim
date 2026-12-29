@@ -13,6 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
+#[allow(dead_code, unexpected_cfgs)]
+#[path = "../crates/espsim-core/src/build_consts.rs"]
+mod build_consts;
 mod web_build;
 
 fn emit_env(key: &str, default: &str) {
@@ -38,20 +41,9 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
 
-    emit_env("ESPSIM_TZ", "UTC0");
-    emit_env("ESPSIM_AP_SSID_PREFIX", "ESP-Sim-Pod");
-    emit_env("ESPSIM_AP_PASSWORD", "esp-sim-pod");
-    emit_env("ESPSIM_WIFI_JOIN_TIMEOUT", "60");
-    emit_env("ESPSIM_LOG_KB", if is_c3 { "16" } else { "32" });
-    emit_env("ESPSIM_TANDEM_HISTORY", if is_c3 { "256" } else { "1024" });
-    emit_env("ESPSIM_MEDTRUM_MODEL", "200U");
-    emit_env("ESPSIM_DANA_SERIAL", "");
-    emit_env("ESPSIM_DANA_PAIRING_CODE", "123456");
-    emit_env("ESPSIM_DANA_RESERVOIR_U", "300");
-    emit_env("ESPSIM_DANA_BASAL_PROFILE", "A");
-    emit_env("ESPSIM_DANA_BASAL_RATES", "0.50");
-    emit_env("ESPSIM_DISPLAY_SDA", "5");
-    emit_env("ESPSIM_DISPLAY_SCL", "6");
+    for spec in build_consts::ALL {
+        emit_env(spec.env_var, spec.default_for(is_c3));
+    }
 
     let build_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)

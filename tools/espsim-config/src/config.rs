@@ -2,10 +2,12 @@
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use espsim_core::build_consts::{self, BuildConstSpec, ConstKind, ConstOwner};
 use espsim_core::capabilities::Chip;
 use serde::{Deserialize, Serialize};
 
@@ -33,13 +35,6 @@ impl MedtrumModel {
             Self::U300 => "52DF1614",
         }
     }
-
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::U200 => Self::U300,
-            Self::U300 => Self::U200,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -59,15 +54,6 @@ impl DanaProfile {
             Self::B => "B",
             Self::C => "C",
             Self::D => "D",
-        }
-    }
-
-    pub const fn next(self) -> Self {
-        match self {
-            Self::A => Self::B,
-            Self::B => Self::C,
-            Self::C => Self::D,
-            Self::D => Self::A,
         }
     }
 }
@@ -276,6 +262,8 @@ pub struct SimConfig {
     pub cgms: CgmsConfig,
     pub features: FeaturesConfig,
     pub board: BoardConfig,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub constants: BTreeMap<String, String>,
 }
 
 impl SimConfig {
@@ -293,6 +281,7 @@ impl SimConfig {
             cgms: CgmsConfig::default(),
             features: FeaturesConfig::for_chip(Chip::Esp32S3),
             board: BoardConfig::for_chip(Chip::Esp32S3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -312,6 +301,7 @@ impl SimConfig {
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
             board: BoardConfig::for_chip(Chip::Esp32C3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -330,6 +320,7 @@ impl SimConfig {
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
             board: BoardConfig::for_chip(Chip::Esp32C3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -348,6 +339,7 @@ impl SimConfig {
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
             board: BoardConfig::for_chip(Chip::Esp32C3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -366,6 +358,7 @@ impl SimConfig {
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
             board: BoardConfig::for_chip(Chip::Esp32C3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -381,6 +374,7 @@ impl SimConfig {
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
             board: BoardConfig::for_chip(Chip::Esp32C3),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -431,6 +425,217 @@ impl SimConfig {
             }
         }
         fs::write(path, text).with_context(|| format!("failed to write config {}", path.display()))
+    }
+
+    /// Return true when the device or subsystem owning `owner` is enabled.
+    pub fn is_owner_enabled(&self, owner: ConstOwner) -> bool {
+        match owner {
+            ConstOwner::PumpDash => self.pumps.dash,
+            ConstOwner::PumpO5 => self.pumps.omnipod5,
+            ConstOwner::PumpYpso => self.pumps.ypsopump,
+            ConstOwner::PumpMedtrum => self.pumps.medtrum,
+            ConstOwner::PumpTandem => self.pumps.tandem,
+            ConstOwner::PumpDana => self.pumps.dana,
+            ConstOwner::CgmDexcom => self.cgms.dexcom,
+            ConstOwner::CgmAir => self.cgms.caresens_air,
+            ConstOwner::Display => self.features.display,
+            ConstOwner::BoardWifi | ConstOwner::BoardSystem => true,
+        }
+    }
+
+    /// Read the effective string value of a compile-time constant.
+    pub fn get_const(&self, spec: &BuildConstSpec) -> String {
+        match spec.key {
+            "medtrum.model" => self.board.medtrum_default_model.as_str().into(),
+            "tandem.history" => self.board.tandem_history.to_string(),
+            "dana.serial" => self.board.dana_serial.trim().to_ascii_uppercase(),
+            "dana.pairing_code" => self.board.dana_pairing_code.trim().into(),
+            "dana.reservoir_u" => self.board.dana_reservoir_u.to_string(),
+            "dana.basal_profile" => self.board.dana_basal_profile.as_str().into(),
+            "dana.basal_rates" => self.board.dana_basal_rates.trim().into(),
+            "display.sda" => self.features.display_sda.to_string(),
+            "display.scl" => self.features.display_scl.to_string(),
+            "wifi.ap_ssid_prefix" => self.board.ap_ssid_prefix.clone(),
+            "wifi.ap_password" => self.board.ap_password.clone(),
+            "wifi.join_timeout_s" => self.board.wifi_join_timeout_s.to_string(),
+            "system.log_kb" => self.board.log_kb.to_string(),
+            "system.tz" => self.board.tz.clone(),
+            _ => self
+                .constants
+                .get(spec.key)
+                .cloned()
+                .unwrap_or_else(|| spec.default_for(self.chip == Chip::Esp32C3).into()),
+        }
+    }
+
+    /// Format a constant value for human display in the TUI.
+    pub fn display_const(&self, spec: &BuildConstSpec) -> String {
+        let val = self.get_const(spec);
+        if spec.key == "medtrum.model" {
+            return format!(
+                "{} ({})",
+                self.board.medtrum_default_model.as_str(),
+                self.board.medtrum_default_model.serial()
+            );
+        }
+        if let ConstKind::Text {
+            allow_empty: true,
+            empty_label,
+            ..
+        } = spec.kind
+        {
+            if val.is_empty() && !empty_label.is_empty() {
+                return empty_label.into();
+            }
+        }
+        val
+    }
+
+    /// Validate and store a compile-time constant value.
+    pub fn set_const(&mut self, spec: &BuildConstSpec, raw: &str) -> Result<String, String> {
+        let is_password = spec.key == "wifi.ap_password";
+        let candidate = if is_password { raw } else { raw.trim() };
+
+        match spec.kind {
+            ConstKind::Int { min, max, .. } => {
+                let v = candidate
+                    .parse::<i64>()
+                    .map_err(|_| format!("Invalid number: {candidate}"))?;
+                if !(min..=max).contains(&v) {
+                    return Err(format!("{} must be in {min}..={max}", spec.key));
+                }
+                match spec.key {
+                    "tandem.history" => self.board.tandem_history = v as u16,
+                    "dana.reservoir_u" => self.board.dana_reservoir_u = v as u16,
+                    "display.sda" => self.features.display_sda = v as u8,
+                    "display.scl" => self.features.display_scl = v as u8,
+                    "wifi.join_timeout_s" => self.board.wifi_join_timeout_s = v as u16,
+                    "system.log_kb" => self.board.log_kb = v as u16,
+                    _ => {
+                        self.constants.insert(spec.key.into(), v.to_string());
+                    }
+                }
+                Ok(v.to_string())
+            }
+            ConstKind::Enum { options } => {
+                let matched = options
+                    .iter()
+                    .copied()
+                    .find(|opt| opt.eq_ignore_ascii_case(candidate))
+                    .ok_or_else(|| {
+                        format!("{} must be one of: {}", spec.key, options.join(", "))
+                    })?;
+                match spec.key {
+                    "medtrum.model" => {
+                        self.board.medtrum_default_model = if matched == "300U" {
+                            MedtrumModel::U300
+                        } else {
+                            MedtrumModel::U200
+                        };
+                    }
+                    "dana.basal_profile" => {
+                        self.board.dana_basal_profile = match matched {
+                            "B" => DanaProfile::B,
+                            "C" => DanaProfile::C,
+                            "D" => DanaProfile::D,
+                            _ => DanaProfile::A,
+                        };
+                    }
+                    _ => {
+                        self.constants.insert(spec.key.into(), matched.into());
+                    }
+                }
+                Ok(matched.into())
+            }
+            ConstKind::Text {
+                max_len,
+                allow_empty,
+                ..
+            } => {
+                if candidate.is_empty() && !allow_empty {
+                    return Err(format!("{} must not be empty", spec.key));
+                }
+                if candidate.len() > max_len {
+                    return Err(format!("{} max length is {max_len}", spec.key));
+                }
+                let stored = match spec.key {
+                    "dana.serial" => {
+                        let up = candidate.to_ascii_uppercase();
+                        if !is_valid_dana_serial(&up) {
+                            return Err(
+                                "dana.serial must be empty (random) or match AAA00000AA".into()
+                            );
+                        }
+                        self.board.dana_serial = up.clone();
+                        up
+                    }
+                    "dana.pairing_code" => {
+                        if !is_valid_dana_pairing_code(candidate) {
+                            return Err(
+                                "dana.pairing_code must be empty (random) or 6 digits".into()
+                            );
+                        }
+                        self.board.dana_pairing_code = candidate.into();
+                        candidate.into()
+                    }
+                    "dana.basal_rates" => {
+                        if parse_dana_basal_rates(candidate).is_none() {
+                            return Err(
+                                "dana.basal_rates must be 1 rate or 24 comma-separated rates in 0.0..=30.0 U/h".into(),
+                            );
+                        }
+                        self.board.dana_basal_rates = candidate.into();
+                        candidate.into()
+                    }
+                    "wifi.ap_ssid_prefix" => {
+                        self.board.ap_ssid_prefix = candidate.into();
+                        candidate.into()
+                    }
+                    "wifi.ap_password" => {
+                        if !(8..=16).contains(&candidate.len()) {
+                            return Err(format!(
+                                "wifi.ap_password must be 8..=16 characters (got {})",
+                                candidate.len()
+                            ));
+                        }
+                        self.board.ap_password = candidate.into();
+                        candidate.into()
+                    }
+                    "system.tz" => {
+                        if !candidate
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || ",./:+-<>".contains(c))
+                        {
+                            return Err("system.tz must be a valid POSIX TZ string".into());
+                        }
+                        self.board.tz = candidate.into();
+                        candidate.into()
+                    }
+                    _ => {
+                        self.constants.insert(spec.key.into(), candidate.into());
+                        candidate.into()
+                    }
+                };
+                Ok(stored)
+            }
+        }
+    }
+
+    /// Advance an enum constant to its next option and return the new value.
+    pub fn cycle_enum_const(&mut self, spec: &BuildConstSpec) -> Option<String> {
+        let ConstKind::Enum { options } = spec.kind else {
+            return None;
+        };
+        if options.is_empty() {
+            return None;
+        }
+        let cur = self.get_const(spec);
+        let idx = options
+            .iter()
+            .position(|opt| opt.eq_ignore_ascii_case(&cur))
+            .unwrap_or(0);
+        let next = options[(idx + 1) % options.len()];
+        self.set_const(spec, next).ok()
     }
 
     /// Returns `(errors, warnings)`. Hard errors fail validation.
@@ -521,6 +726,19 @@ impl SimConfig {
                     "dana_basal_rates must be 1 rate or 24 comma-separated rates in 0.0..=30.0 U/h."
                         .into(),
                 );
+            }
+        }
+
+        for (k, v) in &self.constants {
+            if let Some(spec) = build_consts::find(k) {
+                if let ConstKind::Int { min, max, .. } = spec.kind {
+                    match v.trim().parse::<i64>() {
+                        Ok(n) if (min..=max).contains(&n) => {}
+                        _ => errors.push(format!("{k} must be an integer in {min}..={max}.")),
+                    }
+                }
+            } else {
+                warnings.push(format!("Unknown constant override '{k}' in [constants]."));
             }
         }
 

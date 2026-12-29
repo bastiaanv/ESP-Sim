@@ -11,6 +11,7 @@ use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
+use espsim_core::build_consts::{self, BuildConstSpec, ConstKind, ConstOwner};
 use espsim_core::capabilities::Chip;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -26,39 +27,24 @@ use crate::config::SimConfig;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Main,
-    ConfigureTandem,
-    ConfigureDana,
-    ConfigureMedtrum,
+    Constants(ConstOwner),
     ConfigureCaresensAir,
-    ConfigureDisplay,
-    WifiSettings,
-    SystemSettings,
 }
 
 impl Screen {
-    fn title(self) -> &'static str {
+    fn title(self) -> String {
         match self {
-            Self::Main => "Configuration",
-            Self::ConfigureTandem => "Configuration > Configure Tandem",
-            Self::ConfigureDana => "Configuration > Configure Dana-i",
-            Self::ConfigureMedtrum => "Configuration > Configure Medtrum",
-            Self::ConfigureCaresensAir => "Configuration > Configure CareSens Air",
-            Self::ConfigureDisplay => "Configuration > Configure OLED Display",
-            Self::WifiSettings => "Configuration > Board Settings > Wi-Fi Settings",
-            Self::SystemSettings => "Configuration > Board Settings > System Settings",
+            Self::Main => "Configuration".into(),
+            Self::Constants(owner) => format!("Configuration > {}", owner.title()),
+            Self::ConfigureCaresensAir => "Configuration > CareSens Air Replay".into(),
         }
     }
 
     fn label(self) -> &'static str {
         match self {
             Self::Main => "Configuration",
-            Self::ConfigureTandem => "Configure Tandem",
-            Self::ConfigureDana => "Configure Dana-i",
-            Self::ConfigureMedtrum => "Configure Medtrum",
-            Self::ConfigureCaresensAir => "Configure CareSens Air",
-            Self::ConfigureDisplay => "Configure OLED Display",
-            Self::WifiSettings => "Wi-Fi Settings",
-            Self::SystemSettings => "System Settings",
+            Self::Constants(owner) => owner.submenu_label(),
+            Self::ConfigureCaresensAir => "CareSens Air replay",
         }
     }
 }
@@ -77,21 +63,7 @@ enum Field {
     CaresensAir,
     Display,
     UsbControl,
-    DisplaySda,
-    DisplayScl,
-    LogKb,
-    TandemHistory,
-    MedtrumModel,
-    DanaSerial,
-    DanaPairingCode,
-    DanaReservoir,
-    DanaBasalProfile,
-    DanaBasalRates,
     AirReplayPath,
-    Tz,
-    ApSsidPrefix,
-    ApPassword,
-    WifiTimeout,
 }
 
 impl Field {
@@ -109,21 +81,7 @@ impl Field {
             Self::CaresensAir => "CareSens Air",
             Self::Display => "SSD1306 72x40 OLED",
             Self::UsbControl => "USB JSON-Lines bridge",
-            Self::DisplaySda => "OLED SDA GPIO",
-            Self::DisplayScl => "OLED SCL GPIO",
-            Self::LogKb => "Log ring (KB)",
-            Self::TandemHistory => "Tandem history records",
-            Self::MedtrumModel => "Default Medtrum model",
-            Self::DanaSerial => "Default serial",
-            Self::DanaPairingCode => "Default pairing code",
-            Self::DanaReservoir => "Default fill level (U)",
-            Self::DanaBasalProfile => "Default basal profile",
-            Self::DanaBasalRates => "Default basal rate(s)",
             Self::AirReplayPath => "Air replay path",
-            Self::Tz => "POSIX TZ",
-            Self::ApSsidPrefix => "AP SSID prefix",
-            Self::ApPassword => "AP password",
-            Self::WifiTimeout => "Wi-Fi join timeout (s)",
         }
     }
 
@@ -145,36 +103,26 @@ impl Field {
     }
 
     fn is_editable(self) -> bool {
-        matches!(
-            self,
-            Self::DisplaySda
-                | Self::DisplayScl
-                | Self::LogKb
-                | Self::TandemHistory
-                | Self::DanaSerial
-                | Self::DanaPairingCode
-                | Self::DanaReservoir
-                | Self::DanaBasalRates
-                | Self::AirReplayPath
-                | Self::Tz
-                | Self::ApSsidPrefix
-                | Self::ApPassword
-                | Self::WifiTimeout
-        )
+        matches!(self, Self::AirReplayPath)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ItemKind {
     Field(Field),
+    Const(&'static BuildConstSpec),
     Submenu(Screen),
     Back,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
-    Header(&'static str),
+    Header(String),
     Item(ItemKind),
+}
+
+fn hdr(s: &str) -> Row {
+    Row::Header(s.to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,10 +291,10 @@ impl App {
         let mut rows = Vec::new();
         match self.screen {
             Screen::Main => {
-                rows.push(Row::Header("Target Board"));
+                rows.push(hdr("Target Board"));
                 rows.push(Row::Item(ItemKind::Field(Field::Chip)));
 
-                rows.push(Row::Header("Pumps"));
+                rows.push(hdr("Pumps"));
                 rows.push(Row::Item(ItemKind::Field(Field::Dash)));
                 rows.push(Row::Item(ItemKind::Field(Field::Omnipod5)));
                 rows.push(Row::Item(ItemKind::Field(Field::Ypsopump)));
@@ -354,86 +302,56 @@ impl App {
                 rows.push(Row::Item(ItemKind::Field(Field::Tandem)));
                 rows.push(Row::Item(ItemKind::Field(Field::Dana)));
 
-                rows.push(Row::Header("CGMs"));
+                rows.push(hdr("CGMs"));
                 rows.push(Row::Item(ItemKind::Field(Field::Dexcom)));
                 rows.push(Row::Item(ItemKind::Field(Field::CaresensAir)));
 
-                rows.push(Row::Header("Glucose Simulators"));
+                rows.push(hdr("Glucose Simulators"));
                 rows.push(Row::Item(ItemKind::Field(Field::VirtualPerson)));
 
-                rows.push(Row::Header("Features"));
+                rows.push(hdr("Features"));
                 rows.push(Row::Item(ItemKind::Field(Field::Display)));
                 rows.push(Row::Item(ItemKind::Field(Field::UsbControl)));
 
-                let has_device_settings = self.cfg.pumps.medtrum
-                    || self.cfg.pumps.tandem
-                    || self.cfg.pumps.dana
-                    || self.cfg.cgms.caresens_air
-                    || self.cfg.features.display;
-                if has_device_settings {
-                    rows.push(Row::Header("Device Settings"));
-                    if self.cfg.pumps.medtrum {
-                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureMedtrum)));
-                    }
-                    if self.cfg.pumps.tandem {
-                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureTandem)));
-                    }
-                    if self.cfg.pumps.dana {
-                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureDana)));
-                    }
-                    if self.cfg.cgms.caresens_air {
-                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir)));
-                    }
-                    if self.cfg.features.display {
-                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureDisplay)));
+                let device_submenus: Vec<Screen> = ConstOwner::DEVICE_OWNERS
+                    .iter()
+                    .copied()
+                    .filter(|&o| {
+                        self.cfg.is_owner_enabled(o) && build_consts::owner_has_constants(o)
+                    })
+                    .map(Screen::Constants)
+                    .chain(
+                        self.cfg
+                            .cgms
+                            .caresens_air
+                            .then_some(Screen::ConfigureCaresensAir),
+                    )
+                    .collect();
+                if !device_submenus.is_empty() {
+                    rows.push(hdr("Build Constants"));
+                    for sub in device_submenus {
+                        rows.push(Row::Item(ItemKind::Submenu(sub)));
                     }
                 }
 
-                rows.push(Row::Header("Board Settings"));
-                rows.push(Row::Item(ItemKind::Submenu(Screen::WifiSettings)));
-                rows.push(Row::Item(ItemKind::Submenu(Screen::SystemSettings)));
+                rows.push(hdr("Board Constants"));
+                for &owner in ConstOwner::BOARD_OWNERS {
+                    rows.push(Row::Item(ItemKind::Submenu(Screen::Constants(owner))));
+                }
             }
-            Screen::ConfigureTandem => {
-                rows.push(Row::Header("Tandem Mobi"));
-                rows.push(Row::Item(ItemKind::Field(Field::TandemHistory)));
-                rows.push(Row::Item(ItemKind::Back));
-            }
-            Screen::ConfigureDana => {
-                rows.push(Row::Header("Sooil Dana-i"));
-                rows.push(Row::Item(ItemKind::Field(Field::DanaSerial)));
-                rows.push(Row::Item(ItemKind::Field(Field::DanaPairingCode)));
-                rows.push(Row::Item(ItemKind::Field(Field::DanaReservoir)));
-                rows.push(Row::Item(ItemKind::Field(Field::DanaBasalProfile)));
-                rows.push(Row::Item(ItemKind::Field(Field::DanaBasalRates)));
-                rows.push(Row::Item(ItemKind::Back));
-            }
-            Screen::ConfigureMedtrum => {
-                rows.push(Row::Header("Medtrum Nano"));
-                rows.push(Row::Item(ItemKind::Field(Field::MedtrumModel)));
+            Screen::Constants(owner) => {
+                rows.push(Row::Header(format!(
+                    "{} — Compile-Time Constants",
+                    owner.title()
+                )));
+                for spec in build_consts::for_owner(owner) {
+                    rows.push(Row::Item(ItemKind::Const(spec)));
+                }
                 rows.push(Row::Item(ItemKind::Back));
             }
             Screen::ConfigureCaresensAir => {
-                rows.push(Row::Header("CareSens Air"));
+                rows.push(hdr("CareSens Air"));
                 rows.push(Row::Item(ItemKind::Field(Field::AirReplayPath)));
-                rows.push(Row::Item(ItemKind::Back));
-            }
-            Screen::ConfigureDisplay => {
-                rows.push(Row::Header("SSD1306 72x40 OLED"));
-                rows.push(Row::Item(ItemKind::Field(Field::DisplaySda)));
-                rows.push(Row::Item(ItemKind::Field(Field::DisplayScl)));
-                rows.push(Row::Item(ItemKind::Back));
-            }
-            Screen::WifiSettings => {
-                rows.push(Row::Header("Wi-Fi Settings"));
-                rows.push(Row::Item(ItemKind::Field(Field::ApSsidPrefix)));
-                rows.push(Row::Item(ItemKind::Field(Field::ApPassword)));
-                rows.push(Row::Item(ItemKind::Field(Field::WifiTimeout)));
-                rows.push(Row::Item(ItemKind::Back));
-            }
-            Screen::SystemSettings => {
-                rows.push(Row::Header("System Settings"));
-                rows.push(Row::Item(ItemKind::Field(Field::LogKb)));
-                rows.push(Row::Item(ItemKind::Field(Field::Tz)));
                 rows.push(Row::Item(ItemKind::Back));
             }
         }
@@ -514,32 +432,6 @@ impl App {
             Field::CaresensAir => check(self.cfg.cgms.caresens_air),
             Field::Display => check(self.cfg.features.display),
             Field::UsbControl => check(self.cfg.features.usb_control),
-            Field::DisplaySda => self.cfg.features.display_sda.to_string(),
-            Field::DisplayScl => self.cfg.features.display_scl.to_string(),
-            Field::LogKb => self.cfg.board.log_kb.to_string(),
-            Field::TandemHistory => self.cfg.board.tandem_history.to_string(),
-            Field::MedtrumModel => format!(
-                "{} ({})",
-                self.cfg.board.medtrum_default_model.as_str(),
-                self.cfg.board.medtrum_default_model.serial()
-            ),
-            Field::DanaSerial => {
-                if self.cfg.board.dana_serial.trim().is_empty() {
-                    "(random)".into()
-                } else {
-                    self.cfg.board.dana_serial.clone()
-                }
-            }
-            Field::DanaPairingCode => {
-                if self.cfg.board.dana_pairing_code.trim().is_empty() {
-                    "(random)".into()
-                } else {
-                    self.cfg.board.dana_pairing_code.clone()
-                }
-            }
-            Field::DanaReservoir => self.cfg.board.dana_reservoir_u.to_string(),
-            Field::DanaBasalProfile => self.cfg.board.dana_basal_profile.as_str().into(),
-            Field::DanaBasalRates => self.cfg.board.dana_basal_rates.clone(),
             Field::AirReplayPath => self
                 .cfg
                 .cgms
@@ -547,17 +439,11 @@ impl App {
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "(synthetic)".into()),
-            Field::Tz => self.cfg.board.tz.clone(),
-            Field::ApSsidPrefix => self.cfg.board.ap_ssid_prefix.clone(),
-            Field::ApPassword => self.cfg.board.ap_password.clone(),
-            Field::WifiTimeout => self.cfg.board.wifi_join_timeout_s.to_string(),
         }
     }
 
     fn edit_seed(&self, f: Field) -> String {
         match f {
-            Field::DanaSerial => self.cfg.board.dana_serial.clone(),
-            Field::DanaPairingCode => self.cfg.board.dana_pairing_code.clone(),
             Field::AirReplayPath => self
                 .cfg
                 .cgms
@@ -571,30 +457,10 @@ impl App {
 
     fn submenu_summary(&self, screen: Screen) -> String {
         match screen {
-            Screen::ConfigureMedtrum => format!(
-                "{} ({})",
-                self.cfg.board.medtrum_default_model.as_str(),
-                self.cfg.board.medtrum_default_model.serial()
-            ),
-            Screen::ConfigureTandem => format!("{} records", self.cfg.board.tandem_history),
-            Screen::ConfigureDana => {
-                let sn = if self.cfg.board.dana_serial.trim().is_empty() {
-                    "random"
-                } else {
-                    self.cfg.board.dana_serial.trim()
-                };
-                let pin = if self.cfg.board.dana_pairing_code.trim().is_empty() {
-                    "random"
-                } else {
-                    self.cfg.board.dana_pairing_code.trim()
-                };
-                format!(
-                    "{sn}, PIN {pin}, {}U, {} {} U/h",
-                    self.cfg.board.dana_reservoir_u,
-                    self.cfg.board.dana_basal_profile.as_str(),
-                    self.cfg.board.dana_basal_rates.trim()
-                )
-            }
+            Screen::Constants(owner) => build_consts::for_owner(owner)
+                .map(|spec| self.cfg.display_const(spec))
+                .collect::<Vec<_>>()
+                .join(", "),
             Screen::ConfigureCaresensAir => self
                 .cfg
                 .cgms
@@ -606,28 +472,43 @@ impl App {
                         .unwrap_or_else(|| p.display().to_string())
                 })
                 .unwrap_or_else(|| "synthetic".into()),
-            Screen::ConfigureDisplay => format!(
-                "SDA {}, SCL {}",
-                self.cfg.features.display_sda, self.cfg.features.display_scl
-            ),
-            Screen::WifiSettings => format!(
-                "{}, {}s",
-                self.cfg.board.ap_ssid_prefix, self.cfg.board.wifi_join_timeout_s
-            ),
-            Screen::SystemSettings => {
-                format!("{} KB log, {}", self.cfg.board.log_kb, self.cfg.board.tz)
-            }
             Screen::Main => String::new(),
         }
     }
 
     fn configurable_submenu(&self, f: Field) -> Option<(Screen, bool)> {
         match f {
-            Field::Medtrum => Some((Screen::ConfigureMedtrum, self.cfg.pumps.medtrum)),
-            Field::Tandem => Some((Screen::ConfigureTandem, self.cfg.pumps.tandem)),
-            Field::Dana => Some((Screen::ConfigureDana, self.cfg.pumps.dana)),
+            Field::Dash if build_consts::owner_has_constants(ConstOwner::PumpDash) => {
+                Some((Screen::Constants(ConstOwner::PumpDash), self.cfg.pumps.dash))
+            }
+            Field::Omnipod5 if build_consts::owner_has_constants(ConstOwner::PumpO5) => Some((
+                Screen::Constants(ConstOwner::PumpO5),
+                self.cfg.pumps.omnipod5,
+            )),
+            Field::Ypsopump if build_consts::owner_has_constants(ConstOwner::PumpYpso) => Some((
+                Screen::Constants(ConstOwner::PumpYpso),
+                self.cfg.pumps.ypsopump,
+            )),
+            Field::Medtrum if build_consts::owner_has_constants(ConstOwner::PumpMedtrum) => Some((
+                Screen::Constants(ConstOwner::PumpMedtrum),
+                self.cfg.pumps.medtrum,
+            )),
+            Field::Tandem if build_consts::owner_has_constants(ConstOwner::PumpTandem) => Some((
+                Screen::Constants(ConstOwner::PumpTandem),
+                self.cfg.pumps.tandem,
+            )),
+            Field::Dana if build_consts::owner_has_constants(ConstOwner::PumpDana) => {
+                Some((Screen::Constants(ConstOwner::PumpDana), self.cfg.pumps.dana))
+            }
+            Field::Dexcom if build_consts::owner_has_constants(ConstOwner::CgmDexcom) => Some((
+                Screen::Constants(ConstOwner::CgmDexcom),
+                self.cfg.cgms.dexcom,
+            )),
             Field::CaresensAir => Some((Screen::ConfigureCaresensAir, self.cfg.cgms.caresens_air)),
-            Field::Display => Some((Screen::ConfigureDisplay, self.cfg.features.display)),
+            Field::Display if build_consts::owner_has_constants(ConstOwner::Display) => Some((
+                Screen::Constants(ConstOwner::Display),
+                self.cfg.features.display,
+            )),
             _ => None,
         }
     }
@@ -640,6 +521,16 @@ impl App {
             ItemKind::Submenu(screen) => self.enter_screen(screen),
             ItemKind::Back => {
                 self.go_back();
+            }
+            ItemKind::Const(spec) => {
+                if matches!(spec.kind, ConstKind::Enum { .. }) {
+                    if let Some(next) = self.cfg.cycle_enum_const(spec) {
+                        self.dirty = true;
+                        self.status = format!("{} = {next}", spec.env_var);
+                    }
+                } else {
+                    self.editing = Some(self.cfg.get_const(spec));
+                }
             }
             ItemKind::Field(field) => match field {
                 Field::Chip => {
@@ -703,15 +594,6 @@ impl App {
                     self.cfg.features.usb_control = !self.cfg.features.usb_control;
                     self.dirty = true;
                 }
-                Field::MedtrumModel => {
-                    self.cfg.board.medtrum_default_model =
-                        self.cfg.board.medtrum_default_model.toggle();
-                    self.dirty = true;
-                }
-                Field::DanaBasalProfile => {
-                    self.cfg.board.dana_basal_profile = self.cfg.board.dana_basal_profile.next();
-                    self.dirty = true;
-                }
                 editable => {
                     self.editing = Some(self.edit_seed(editable));
                 }
@@ -726,6 +608,18 @@ impl App {
         };
         match item {
             ItemKind::Submenu(screen) => self.enter_screen(screen),
+            ItemKind::Const(spec) => {
+                if allow_inline_edit {
+                    if matches!(spec.kind, ConstKind::Enum { .. }) {
+                        if let Some(next) = self.cfg.cycle_enum_const(spec) {
+                            self.dirty = true;
+                            self.status = format!("{} = {next}", spec.env_var);
+                        }
+                    } else {
+                        self.editing = Some(self.cfg.get_const(spec));
+                    }
+                }
+            }
             ItemKind::Field(field) => {
                 if let Some((screen, enabled)) = self.configurable_submenu(field) {
                     if enabled {
@@ -746,83 +640,24 @@ impl App {
         let Some(val) = self.editing.take() else {
             return;
         };
-        let Some(ItemKind::Field(f)) = self.current_item() else {
-            return;
-        };
-        let trimmed = val.trim();
-        match f {
-            Field::DisplaySda => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.features.display_sda = v;
+        match self.current_item() {
+            Some(ItemKind::Const(spec)) => match self.cfg.set_const(spec, &val) {
+                Ok(stored) => {
                     self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
+                    if stored.is_empty() {
+                        self.status = format!("{} cleared (random)", spec.env_var);
+                    } else if spec.key == "wifi.ap_password" {
+                        self.status = format!("{} updated", spec.env_var);
+                    } else {
+                        self.status = format!("{} = {stored}", spec.env_var);
+                    }
                 }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
+                Err(msg) => {
+                    self.status = msg;
+                }
             },
-            Field::DisplayScl => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.features.display_scl = v;
-                    self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
-                }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
-            },
-            Field::LogKb => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.board.log_kb = v;
-                    self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
-                }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
-            },
-            Field::TandemHistory => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.board.tandem_history = v;
-                    self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
-                }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
-            },
-            Field::DanaSerial => {
-                self.cfg.board.dana_serial = trimmed.to_ascii_uppercase();
-                self.dirty = true;
-                if self.cfg.board.dana_serial.is_empty() {
-                    self.status = "Dana serial cleared (random)".into();
-                } else {
-                    self.status = format!("{} = {}", f.label(), self.cfg.board.dana_serial);
-                }
-            }
-            Field::DanaPairingCode => {
-                self.cfg.board.dana_pairing_code = trimmed.to_string();
-                self.dirty = true;
-                if self.cfg.board.dana_pairing_code.is_empty() {
-                    self.status = "Dana pairing code cleared (random)".into();
-                } else {
-                    self.status = format!("{} = {}", f.label(), self.cfg.board.dana_pairing_code);
-                }
-            }
-            Field::DanaReservoir => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.board.dana_reservoir_u = v;
-                    self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
-                }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
-            },
-            Field::DanaBasalRates => {
-                self.cfg.board.dana_basal_rates = trimmed.to_string();
-                self.dirty = true;
-                self.status = format!("{} = {trimmed}", f.label());
-            }
-            Field::WifiTimeout => match trimmed.parse() {
-                Ok(v) => {
-                    self.cfg.board.wifi_join_timeout_s = v;
-                    self.dirty = true;
-                    self.status = format!("{} = {v}", f.label());
-                }
-                Err(_) => self.status = format!("Invalid number: {trimmed}"),
-            },
-            Field::AirReplayPath => {
+            Some(ItemKind::Field(Field::AirReplayPath)) => {
+                let trimmed = val.trim();
                 if trimmed.is_empty() {
                     self.cfg.cgms.air_replay_path = None;
                     self.status = "Air replay path cleared (synthetic)".into();
@@ -831,21 +666,6 @@ impl App {
                     self.status = format!("Air replay path = {trimmed}");
                 }
                 self.dirty = true;
-            }
-            Field::Tz => {
-                self.cfg.board.tz = trimmed.to_string();
-                self.dirty = true;
-                self.status = format!("{} = {trimmed}", f.label());
-            }
-            Field::ApSsidPrefix => {
-                self.cfg.board.ap_ssid_prefix = trimmed.to_string();
-                self.dirty = true;
-                self.status = format!("{} = {trimmed}", f.label());
-            }
-            Field::ApPassword => {
-                self.cfg.board.ap_password = val;
-                self.dirty = true;
-                self.status = format!("{} updated", f.label());
             }
             _ => {}
         }
@@ -1058,7 +878,7 @@ fn draw(frame: &mut Frame, app: &App) {
         .enumerate()
         .map(|(display_idx, row)| match row {
             Row::Header(title) => ListItem::new(Line::from(Span::styled(
-                (*title).to_string(),
+                title.clone(),
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -1082,7 +902,7 @@ fn draw(frame: &mut Frame, app: &App) {
                         ];
                         if let Some((_, true)) = app.configurable_submenu(field) {
                             spans.push(Span::styled(
-                                " [e] Configure",
+                                " [e] Constants",
                                 Style::default().fg(Color::DarkGray),
                             ));
                         } else if field == Field::VirtualPerson && !app.cfg.cgms.any() {
@@ -1104,6 +924,20 @@ fn draw(frame: &mut Frame, app: &App) {
                         };
                         Line::from(vec![
                             Span::raw(format!("  {:<24} ", field.label())),
+                            Span::styled(val, Style::default().fg(Color::Yellow)),
+                        ])
+                    }
+                    ItemKind::Const(spec) => {
+                        let val = if is_selected {
+                            app.editing
+                                .as_ref()
+                                .map(|e| format!("{e}_"))
+                                .unwrap_or_else(|| app.cfg.display_const(spec))
+                        } else {
+                            app.cfg.display_const(spec)
+                        };
+                        Line::from(vec![
+                            Span::raw(format!("  {:<24} ", spec.label)),
                             Span::styled(val, Style::default().fg(Color::Yellow)),
                         ])
                     }
@@ -1242,6 +1076,60 @@ fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(feats, right[3]);
 
     let mut msg_lines = Vec::new();
+    let diag_title = if let Some(ItemKind::Const(spec)) = app.current_item() {
+        let def = if spec.default_s3 == spec.default_c3 {
+            if spec.default_s3.is_empty() {
+                "(random)".to_string()
+            } else {
+                spec.default_s3.to_string()
+            }
+        } else {
+            format!("s3={}, c3={}", spec.default_s3, spec.default_c3)
+        };
+        let kind_str = match spec.kind {
+            ConstKind::Int { min, max, unit } => {
+                if unit.is_empty() {
+                    format!("int {min}..={max}")
+                } else {
+                    format!("int {min}..={max} {unit}")
+                }
+            }
+            ConstKind::Enum { options } => format!("enum {}", options.join(" | ")),
+            ConstKind::Text {
+                max_len,
+                allow_empty,
+                empty_label,
+                ..
+            } => {
+                if allow_empty {
+                    format!("text 0..={max_len} (empty = {empty_label})")
+                } else {
+                    format!("text 1..={max_len}")
+                }
+            }
+        };
+        msg_lines.push(Line::from(vec![
+            Span::styled("const: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                spec.env_var,
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        msg_lines.push(Line::from(format!("key: {}  |  default: {def}", spec.key)));
+        msg_lines.push(Line::from(format!("type: {kind_str}")));
+        msg_lines.push(Line::from(Span::styled(
+            spec.description,
+            Style::default().fg(Color::Gray),
+        )));
+        if !errors.is_empty() || !warnings.is_empty() {
+            msg_lines.push(Line::from(""));
+        }
+        "Compile-Time Constant"
+    } else {
+        "Diagnostics"
+    };
     for e in errors {
         msg_lines.push(Line::from(Span::styled(
             format!("ERR: {e}"),
@@ -1254,11 +1142,13 @@ fn draw(frame: &mut Frame, app: &App) {
             Style::default().fg(Color::Yellow),
         )));
     }
-    for n in report.notes {
-        msg_lines.push(Line::from(Span::styled(
-            format!("• {n}"),
-            Style::default().fg(Color::Gray),
-        )));
+    if diag_title == "Diagnostics" {
+        for n in report.notes {
+            msg_lines.push(Line::from(Span::styled(
+                format!("• {n}"),
+                Style::default().fg(Color::Gray),
+            )));
+        }
     }
     if msg_lines.is_empty() {
         msg_lines.push(Line::from(Span::styled(
@@ -1268,7 +1158,7 @@ fn draw(frame: &mut Frame, app: &App) {
     }
     let notes = Paragraph::new(msg_lines)
         .wrap(Wrap { trim: false })
-        .block(Block::default().title("Diagnostics").borders(Borders::ALL));
+        .block(Block::default().title(diag_title).borders(Borders::ALL));
     frame.render_widget(notes, right[4]);
 
     let help = if app.confirm.is_some() {
@@ -1278,12 +1168,23 @@ fn draw(frame: &mut Frame, app: &App) {
             Some(ItemKind::Field(Field::AirReplayPath)) => {
                 "Enter: commit (empty = synthetic)  Esc: cancel  Backspace: delete"
             }
-            Some(ItemKind::Field(Field::DanaSerial | Field::DanaPairingCode)) => {
-                "Enter: commit (empty = random)  Esc: cancel  Backspace: delete"
-            }
-            Some(ItemKind::Field(Field::DanaBasalRates)) => {
-                "Enter: commit (1 rate or 24 comma-separated U/h)  Esc: cancel  Backspace: delete"
-            }
+            Some(ItemKind::Const(spec)) => match spec.kind {
+                ConstKind::Text {
+                    allow_empty: true,
+                    empty_label,
+                    ..
+                } => {
+                    if empty_label == "(random)" {
+                        "Enter: commit (empty = random)  Esc: cancel  Backspace: delete"
+                    } else {
+                        "Enter: commit (empty allowed)  Esc: cancel  Backspace: delete"
+                    }
+                }
+                _ if spec.key == "dana.basal_rates" => {
+                    "Enter: commit (1 rate or 24 comma-separated U/h)  Esc: cancel  Backspace: delete"
+                }
+                _ => "Enter: commit  Esc: cancel  Backspace: delete",
+            },
             _ => "Enter: commit  Esc: cancel  Backspace: delete",
         }
     } else if app.screen != Screen::Main {
@@ -1520,29 +1421,17 @@ mod tests {
         let app = test_app(SimConfig::preset_all_s3());
         let rows = app.rows_for_screen();
         let expected_pairs = [
+            (hdr("Target Board"), Row::Item(ItemKind::Field(Field::Chip))),
+            (hdr("Pumps"), Row::Item(ItemKind::Field(Field::Dash))),
+            (hdr("CGMs"), Row::Item(ItemKind::Field(Field::Dexcom))),
             (
-                Row::Header("Target Board"),
-                Row::Item(ItemKind::Field(Field::Chip)),
-            ),
-            (
-                Row::Header("Pumps"),
-                Row::Item(ItemKind::Field(Field::Dash)),
-            ),
-            (
-                Row::Header("CGMs"),
-                Row::Item(ItemKind::Field(Field::Dexcom)),
-            ),
-            (
-                Row::Header("Glucose Simulators"),
+                hdr("Glucose Simulators"),
                 Row::Item(ItemKind::Field(Field::VirtualPerson)),
             ),
+            (hdr("Features"), Row::Item(ItemKind::Field(Field::Display))),
             (
-                Row::Header("Features"),
-                Row::Item(ItemKind::Field(Field::Display)),
-            ),
-            (
-                Row::Header("Board Settings"),
-                Row::Item(ItemKind::Submenu(Screen::WifiSettings)),
+                hdr("Board Constants"),
+                Row::Item(ItemKind::Submenu(Screen::Constants(ConstOwner::BoardWifi))),
             ),
         ];
         for (header, item) in expected_pairs {
@@ -1555,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn device_settings_follow_enabled_devices() {
+    fn build_constants_follow_enabled_devices() {
         let mut cfg = SimConfig::preset_all_s3();
         cfg.pumps = PumpsConfig::none();
         cfg.cgms = CgmsConfig {
@@ -1567,23 +1456,55 @@ mod tests {
         cfg.features.display = false;
         let app = test_app(cfg);
         let rows = app.rows_for_screen();
-        assert!(!rows.contains(&Row::Header("Device Settings")));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureTandem))));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDana))));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureMedtrum))));
+        assert!(!rows.contains(&hdr("Build Constants")));
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpTandem
+            ))))
+        );
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpDana
+            ))))
+        );
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpMedtrum
+            ))))
+        );
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir))));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDisplay))));
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::Display
+            ))))
+        );
 
         let mut app = test_app(SimConfig::preset_all_s3());
         app.cfg.pumps.medtrum = false;
         app.cfg.cgms.caresens_air = false;
         let rows = app.rows_for_screen();
-        assert!(rows.contains(&Row::Header("Device Settings")));
-        assert!(rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureTandem))));
-        assert!(rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDana))));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureMedtrum))));
+        assert!(rows.contains(&hdr("Build Constants")));
+        assert!(
+            rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpTandem
+            ))))
+        );
+        assert!(
+            rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpDana
+            ))))
+        );
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::PumpMedtrum
+            ))))
+        );
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir))));
-        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDisplay))));
+        assert!(
+            !rows.contains(&Row::Item(ItemKind::Submenu(Screen::Constants(
+                ConstOwner::Display
+            ))))
+        );
     }
 
     #[test]
@@ -1601,9 +1522,7 @@ mod tests {
         app.activate();
         assert!(!app.cfg.cgms.dexcom);
         assert!(app.cfg.cgms.virtual_person);
-        assert!(app
-            .rows_for_screen()
-            .contains(&Row::Header("Glucose Simulators")));
+        assert!(app.rows_for_screen().contains(&hdr("Glucose Simulators")));
         assert!(app
             .selectable_items()
             .contains(&ItemKind::Field(Field::VirtualPerson)));
@@ -1616,10 +1535,13 @@ mod tests {
         let tandem_idx = app.selected;
 
         app.edit_or_configure(true);
-        assert_eq!(app.screen, Screen::ConfigureTandem);
+        assert_eq!(app.screen, Screen::Constants(ConstOwner::PumpTandem));
         assert_eq!(
             app.selectable_items(),
-            vec![ItemKind::Field(Field::TandemHistory), ItemKind::Back]
+            vec![
+                ItemKind::Const(build_consts::find("tandem.history").unwrap()),
+                ItemKind::Back
+            ]
         );
 
         assert!(app.go_back());
@@ -1637,19 +1559,23 @@ mod tests {
     fn submenus_and_commit_edit_work() {
         let mut app = test_app(SimConfig::preset_all_s3());
 
-        select_item(&mut app, ItemKind::Submenu(Screen::WifiSettings));
+        select_item(
+            &mut app,
+            ItemKind::Submenu(Screen::Constants(ConstOwner::BoardWifi)),
+        );
         app.activate();
-        assert_eq!(app.screen, Screen::WifiSettings);
+        assert_eq!(app.screen, Screen::Constants(ConstOwner::BoardWifi));
+        let timeout_spec = build_consts::find("wifi.join_timeout_s").unwrap();
         assert_eq!(
             app.selectable_items(),
             vec![
-                ItemKind::Field(Field::ApSsidPrefix),
-                ItemKind::Field(Field::ApPassword),
-                ItemKind::Field(Field::WifiTimeout),
+                ItemKind::Const(build_consts::find("wifi.ap_ssid_prefix").unwrap()),
+                ItemKind::Const(build_consts::find("wifi.ap_password").unwrap()),
+                ItemKind::Const(timeout_spec),
                 ItemKind::Back,
             ]
         );
-        select_item(&mut app, ItemKind::Field(Field::WifiTimeout));
+        select_item(&mut app, ItemKind::Const(timeout_spec));
         app.editing = Some("not-a-number".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.wifi_join_timeout_s, 60);
@@ -1659,17 +1585,21 @@ mod tests {
         assert_eq!(app.cfg.board.wifi_join_timeout_s, 90);
         app.go_back();
 
-        select_item(&mut app, ItemKind::Submenu(Screen::SystemSettings));
+        select_item(
+            &mut app,
+            ItemKind::Submenu(Screen::Constants(ConstOwner::BoardSystem)),
+        );
         app.activate();
+        let tz_spec = build_consts::find("system.tz").unwrap();
         assert_eq!(
             app.selectable_items(),
             vec![
-                ItemKind::Field(Field::LogKb),
-                ItemKind::Field(Field::Tz),
+                ItemKind::Const(build_consts::find("system.log_kb").unwrap()),
+                ItemKind::Const(tz_spec),
                 ItemKind::Back,
             ]
         );
-        select_item(&mut app, ItemKind::Field(Field::Tz));
+        select_item(&mut app, ItemKind::Const(tz_spec));
         app.editing = Some("CET-1CEST".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.tz, "CET-1CEST");
@@ -1695,7 +1625,7 @@ mod tests {
         assert!(!app.cfg.features.display);
         assert!(!app
             .selectable_items()
-            .contains(&ItemKind::Submenu(Screen::ConfigureDisplay)));
+            .contains(&ItemKind::Submenu(Screen::Constants(ConstOwner::Display))));
 
         select_item(&mut app, ItemKind::Field(Field::Chip));
         app.activate();
@@ -1703,10 +1633,10 @@ mod tests {
         assert!(app.cfg.features.display);
         assert!(app
             .selectable_items()
-            .contains(&ItemKind::Submenu(Screen::ConfigureDisplay)));
+            .contains(&ItemKind::Submenu(Screen::Constants(ConstOwner::Display))));
         assert_eq!(
-            app.submenu_summary(Screen::ConfigureDisplay),
-            "SDA 5, SCL 6"
+            app.submenu_summary(Screen::Constants(ConstOwner::Display)),
+            "5, 6"
         );
     }
 
@@ -1868,43 +1798,48 @@ mod tests {
         let mut app = test_app(SimConfig::preset_dana_dexcom_c3());
         select_item(&mut app, ItemKind::Field(Field::Dana));
         app.edit_or_configure(true);
-        assert_eq!(app.screen, Screen::ConfigureDana);
+        assert_eq!(app.screen, Screen::Constants(ConstOwner::PumpDana));
+        let sn = build_consts::find("dana.serial").unwrap();
+        let pin = build_consts::find("dana.pairing_code").unwrap();
+        let res = build_consts::find("dana.reservoir_u").unwrap();
+        let prof = build_consts::find("dana.basal_profile").unwrap();
+        let rates = build_consts::find("dana.basal_rates").unwrap();
         assert_eq!(
             app.selectable_items(),
             vec![
-                ItemKind::Field(Field::DanaSerial),
-                ItemKind::Field(Field::DanaPairingCode),
-                ItemKind::Field(Field::DanaReservoir),
-                ItemKind::Field(Field::DanaBasalProfile),
-                ItemKind::Field(Field::DanaBasalRates),
+                ItemKind::Const(sn),
+                ItemKind::Const(pin),
+                ItemKind::Const(res),
+                ItemKind::Const(prof),
+                ItemKind::Const(rates),
                 ItemKind::Back,
             ]
         );
-        assert_eq!(app.value_string(Field::DanaSerial), "(random)");
-        assert_eq!(app.edit_seed(Field::DanaSerial), "");
-        assert_eq!(app.value_string(Field::DanaPairingCode), "123456");
+        assert_eq!(app.cfg.display_const(sn), "(random)");
+        assert_eq!(app.cfg.get_const(sn), "");
+        assert_eq!(app.cfg.display_const(pin), "123456");
 
-        select_item(&mut app, ItemKind::Field(Field::DanaSerial));
+        select_item(&mut app, ItemKind::Const(sn));
         app.editing = Some("sim12345ab".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.dana_serial, "SIM12345AB");
 
-        select_item(&mut app, ItemKind::Field(Field::DanaPairingCode));
+        select_item(&mut app, ItemKind::Const(pin));
         app.editing = Some("   ".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.dana_pairing_code, "");
-        assert_eq!(app.value_string(Field::DanaPairingCode), "(random)");
+        assert_eq!(app.cfg.display_const(pin), "(random)");
 
-        select_item(&mut app, ItemKind::Field(Field::DanaReservoir));
+        select_item(&mut app, ItemKind::Const(res));
         app.editing = Some("220".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.dana_reservoir_u, 220);
 
-        select_item(&mut app, ItemKind::Field(Field::DanaBasalProfile));
+        select_item(&mut app, ItemKind::Const(prof));
         app.activate();
-        assert_eq!(app.value_string(Field::DanaBasalProfile), "B");
+        assert_eq!(app.cfg.display_const(prof), "B");
 
-        select_item(&mut app, ItemKind::Field(Field::DanaBasalRates));
+        select_item(&mut app, ItemKind::Const(rates));
         app.editing = Some("0.85".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.dana_basal_rates, "0.85");
