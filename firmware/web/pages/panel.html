@@ -12,6 +12,13 @@
   .seg button { min-width:130px; }
   .subbox { margin-top:14px; padding:12px; border:1px solid var(--line); border-radius:9px; }
   .subbox h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:0 0 8px; }
+  .ov-grid { display:grid; gap:14px; }
+  .ov-grid .subbox { margin-top:0; }
+  @media (min-width:900px) {
+    main { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    section[aria-labelledby="h-overview"], section[aria-labelledby="h-cgm-sim"], #msg, #cmsg { grid-column:1 / -1; }
+    .ov-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
   body.cgm-page .page-home { display:none !important; }
   body:not(.cgm-page) .page-cgm { display:none !important; }
 </style>
@@ -29,23 +36,25 @@
 
   <section class="card page-home" aria-labelledby="h-overview">
     <h2 id="h-overview">Simulated</h2>
-    <div class="subbox">
-      <h3>Pump <a class="openLink" href="/pump">open page</a></h3>
-      <div class="big"><span class="val sm" id="ovPumpName">—</span><span class="chip" id="ovPumpState" role="status">—</span></div>
-      <dl>
-        <dt>Model</dt><dd id="ovPumpModel">—</dd>
-        <dt>Paired / base</dt><dd id="ovPumpPaired">—</dd>
-        <dt>Reservoir</dt><dd id="ovPumpRes">—</dd>
-        <dt>Status</dt><dd id="ovPumpNote">—</dd>
-      </dl>
-    </div>
-    <div class="subbox">
-      <h3>CGM <a class="openLink" href="/cgm">open page</a></h3>
-      <div class="big"><span class="val sm" id="ovCgmName">—</span><span class="chip" id="ovCgmState" role="status">—</span></div>
-      <dl>
-        <dt>Last reading</dt><dd id="ovCgmValue">—</dd>
-        <dt>Status</dt><dd id="ovCgmNote">—</dd>
-      </dl>
+    <div class="ov-grid">
+      <div class="subbox">
+        <h3>Pump <a class="openLink" href="/pump">open page</a></h3>
+        <div class="big"><span class="val sm" id="ovPumpName">—</span><span class="chip" id="ovPumpState" role="status">—</span></div>
+        <dl>
+          <dt>Model</dt><dd id="ovPumpModel">—</dd>
+          <dt>Paired / base</dt><dd id="ovPumpPaired">—</dd>
+          <dt>Reservoir</dt><dd id="ovPumpRes">—</dd>
+          <dt>Status</dt><dd id="ovPumpNote">—</dd>
+        </dl>
+      </div>
+      <div class="subbox">
+        <h3>CGM <a class="openLink" href="/cgm">open page</a></h3>
+        <div class="big"><span class="val sm" id="ovCgmName">—</span><span class="chip" id="ovCgmState" role="status">—</span></div>
+        <dl>
+          <dt>Last reading</dt><dd id="ovCgmValue">—</dd>
+          <dt>Status</dt><dd id="ovCgmNote">—</dd>
+        </dl>
+      </div>
     </div>
   </section>
 
