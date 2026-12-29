@@ -1,0 +1,8 @@
+[package]
+name = "espsim-dana"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Simulated Sooil Dana-i pump: BLE 5 codec, commands, delivery and history"
+
+[dependencies]

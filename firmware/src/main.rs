@@ -8,6 +8,7 @@
 mod ble;
 mod cgm_app;
 mod config;
+mod dana_app;
 mod display;
 mod dns;
 mod http;
@@ -28,8 +29,8 @@ use std::time::Duration;
 use esp_idf_sys as sys;
 
 use config::{
-    default_pump_id, pump_compiled, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_MEDTRUM, PUMP_POD,
-    PUMP_TANDEM, PUMP_YPSO,
+    default_pump_id, pump_compiled, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_DANA, PUMP_MEDTRUM,
+    PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
 };
 
 fn set_clock(pod_saved_s: Option<i64>) {
@@ -135,6 +136,17 @@ fn main() {
                 tandem_app::advertise_and_spawn();
             }
             #[cfg(not(feature = "pump-tandem"))]
+            ble::start(pump, 0, None);
+        }
+        PUMP_DANA => {
+            #[cfg(feature = "pump-dana")]
+            {
+                let (name, passkey) = dana_app::start();
+                ble::dana_set_passkey(passkey);
+                ble::start(PUMP_DANA, 0, Some(&name));
+                dana_app::spawn_task();
+            }
+            #[cfg(not(feature = "pump-dana"))]
             ble::start(pump, 0, None);
         }
         PUMP_MEDTRUM => {

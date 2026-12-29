@@ -12,7 +12,7 @@ All HTML pages are gzip-compressed at build time, served with `ETag` (derived fr
 |---|---|---|
 | `/` | Home overview (active pump & CGM status, firmware info, pod comms counters) | |
 | `/cgm` | CGM selector, sensor configuration (G6, G7, CareSens Air), glucose source | `/g7` → `/cgm` |
-| `/pump` | Pump selector and Omnipod / YpsoPump / Medtrum / Tandem controls | `/pod`, `/medtrum` → `/pump` |
+| `/pump` | Pump selector and Omnipod / YpsoPump / Medtrum / Tandem / Dana-i controls | `/pod`, `/medtrum` → `/pump` |
 | `/settings` | Wi-Fi, clock, memory/PSRAM, firmware version, and reboot | |
 | `/setup` | Captive portal Wi-Fi setup or dismiss sheet | |
 
@@ -27,11 +27,12 @@ All HTML pages are gzip-compressed at build time, served with `ETag` (derived fr
 | `/ypso` | `GET`, `POST` | YpsoPump status/commands and `pumpSelect` switcher |
 | `/patch`, `/patch/log` | `GET`, `POST` | Medtrum Nano status/commands and record log (`?before=N&max=M`) |
 | `/tandem` | `GET`, `POST` | Tandem Mobi status and commands (`tandemPairingCode`, `tandemPairingState`, `tandemForget`, `tandemNew`, `tandemReservoir`, `tandemBattery`, `tandemBasalCycle`, `tandemRaise`, `tandemCartridgeInsert`, `tandemFillButton`) |
+| `/dana` | `GET`, `POST` | Sooil Dana-i status and commands (`danaSuspend`, `danaRefill`, `danaPrime`, `danaSetReservoir`, `danaSetBattery`, `danaAlarm`, `danaClearAlarm`, `danaSetLimits`, `danaForgetBonds`, `danaReset`, `danaNewPump`) |
 | `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, and CareSens Air status/commands (also aliased at `/g7/*`) |
 | `/settings/status` | `GET` | Wi-Fi/AP state, IP, clock, TZ, firmware metadata, active pump, internal SRAM & PSRAM stats |
 | `/settings/wifi`, `/wifi` | `POST` | Save `{"ssid": "...", "password": "..."}` (empty clears) and reboot |
 | `/settings/forget` | `POST` | Clear saved Wi-Fi credentials and reboot |
-| `/settings/reboot` | `POST` | Flush Medtrum state and reboot |
+| `/settings/reboot` | `POST` | Flush Medtrum and Dana-i state and reboot |
 | `/settings/pump` | `POST` | Same as `POST /ypso` (including `pumpSelect`) |
 | `/tz` | `GET`, `POST` | Read or update POSIX `TZ` string (stored in NVS; YpsoPump clock follows) |
 | `/ypsohistory` | `GET` | YpsoPump event log (newest first, plain text) |
@@ -87,12 +88,12 @@ When built with `--features usb-control` (enabled by default), the board speaks 
 Each request echoes its `id`:
 
 ```json
-{"id":2,"ok":true,"data":{"chip":"esp32-s3","pumps":["dash","omnipod5","ypsopump","medtrum","tandem"],"cgms":["dexcom","caresens-air"],"virtual_person":true,"display":false,"usb_control":true,"air_replay":false,"firmware_version":"0.1.0"}}
+{"id":2,"ok":true,"data":{"chip":"esp32-s3","pumps":["dash","omnipod5","ypsopump","medtrum","tandem","dana"],"cgms":["dexcom","caresens-air"],"virtual_person":true,"display":false,"usb_control":true,"air_replay":false,"firmware_version":"0.1.0"}}
 ```
 
 ### Supported USB commands
 
-`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `tz.get`, `tz.set`, `log`.
+`hello`, `capabilities`, `status` / `pod.status`, `pod.command`, `ypso.status`, `ypso.command`, `patch.status`, `patch.command`, `patch.log`, `tandem.status`, `tandem.command`, `dana.status`, `dana.command`, `cgm.status`, `cgm.command`, `settings.status`, `settings.wifi` / `wifi.set`, `settings.forget` / `forget`, `settings.reboot` / `reboot`, `settings.pump`, `tz.get`, `tz.set`, `log`.
 
 ### Transport Notes for Scripts & Agents
 
@@ -140,6 +141,7 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `{"command":"pumpSelect","pump":1,"fw":0..4,"fresh":false}` (YpsoPump)
   - `{"command":"pumpSelect","pump":2}` (Medtrum Nano)
   - `{"command":"pumpSelect","pump":3}` (Tandem Mobi)
+  - `{"command":"pumpSelect","pump":4}` (Sooil Dana-i)
 - **Omnipod** (`POST /command` / `pod.command`):
   - `changeReservoir`: `{"command":"changeReservoir","value":0..200}`
   - `setActiveTime`: `{"command":"setActiveTime","value":<minutes>}`
@@ -176,6 +178,18 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `tandemRaise`: `{"command":"tandemRaise","category":1..5,"bit":0..63,"fault":0}`
   - `tandemCartridgeInsert`: `{"command":"tandemCartridgeInsert","units":<float>}`
   - `tandemFillButton`: `{"command":"tandemFillButton","down":true|false}`
+- **Sooil Dana-i** (`POST /dana` / `dana.command`):
+  - `danaSuspend`: `{"command":"danaSuspend","on":true|false}`
+  - `danaRefill`: `{"command":"danaRefill","units":0..300}` (clears `primed` until tube primed)
+  - `danaPrime`: `{"command":"danaPrime","units":0..20,"cannula":true|false}` (tube prime `>= 4 U` sets `primed`)
+  - `danaSetReservoir`: `{"command":"danaSetReservoir","units":0..300}`
+  - `danaSetBattery`: `{"command":"danaSetBattery","percent":0..100}`
+  - `danaAlarm`: `{"command":"danaAlarm","code":1..255}`
+  - `danaClearAlarm`: `{"command":"danaClearAlarm"}`
+  - `danaSetLimits`: `{"command":"danaSetLimits","maxBolus":0..80,"maxDaily":0..300,"maxBasal":0..30}`
+  - `danaForgetBonds`: `{"command":"danaForgetBonds"}`
+  - `danaReset`: `{"command":"danaReset"}` (keeps advertised name and pairing code)
+  - `danaNewPump`: `{"command":"danaNewPump"}` (new name/code, forgets bonds, restarts)
 - **CGM & CareSens Air** (`POST /cgm/command` / `cgm.command`):
   - `cgmNew`: `{"command":"cgmNew","kind":0|6|7|10}` (optional `id` for G6, `serial`/`pin`/`replay`/`ahead` for Air)
   - `cgmGlucose`: `{"command":"cgmGlucose","glucose":40..400,"trend":-50..50}`

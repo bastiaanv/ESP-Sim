@@ -5,7 +5,7 @@
 ### ESP32-S3 (Recommended — All-in)
 - **Flash:** 8 MB or larger (`firmware/partitions.csv`: two 3 MB OTA app slots).
 - **RAM:** 512 KB internal SRAM; optional 8 MB octal PSRAM (`sdkconfig.defaults.esp32s3`, `CONFIG_SPIRAM_IGNORE_NOTFOUND=y`).
-- **Build:** runs all 5 pumps, both CGMs, virtual person, and USB control comfortably at **~53%** of an OTA slot (`1,676,608 / 3,145,728 B`).
+- **Build:** runs all 6 pumps, both CGMs, virtual person, and USB control comfortably at **~55%** of an OTA slot (`1,735,088 / 3,145,728 B`).
 - **Console:** built-in USB Serial/JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`).
 
 ### ESP32-C3 (Compact — Feature-Selected)
@@ -20,7 +20,7 @@ Many ESP32-C3 boards include a 72×40 SSD1306 OLED on I2C at `0x3C` (default GPI
 Display layout (long text scrolls):
 - **Line 1:** Wi-Fi SSID and IP address (3 s each)
 - **Line 2:** active simulators (e.g. `DASH+G7`)
-- **Lines 3–4:** each simulator in turn (3 s each) — name, `conn`/`adv` (or pairing code: G6 transmitter ID, G7 suffix after `DXCM`, CareSens Air 6-digit PIN), and state (`unpaired`, `120.50U left`, `142 mg/dL`, YpsoPump `PIN`)
+- **Lines 3–4:** each simulator in turn (3 s each) — name, `conn`/`adv` (or pairing code: G6 transmitter ID, G7 suffix after `DXCM`, CareSens Air 6-digit PIN, Dana-i 6-digit pairing code), and state (`unpaired`, `120.50U left`, `142 mg/dL`, YpsoPump `PIN`)
 
 ---
 
@@ -58,4 +58,4 @@ To help, the firmware keeps CareSens Air's post-read disconnect enabled by defau
 - `CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480` (freed when `main()` returns after spawning tasks).
 - `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192` (pump/CGM protocol callbacks run on the host task).
 - `CONFIG_BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT=n` (links are taken up early on `ADV_COMPLETE` reason 0 to avoid dropping immediate ATT MTU requests).
-- Simulator states (`DashShared`, `YpsoPump`, `TandemPump`, `MedtrumPatch`, `Cgm`, `Air`) are heap-allocated (`Box`) and `start()`/`load_*()` marked `#[inline(never)]`.
+- Simulator states (`DashShared`, `YpsoPump`, `TandemPump`, `MedtrumPatch`, `DanaPump`, `Cgm`, `Air`) are heap-allocated (`Box`) and `start()`/`load_*()` marked `#[inline(never)]`.

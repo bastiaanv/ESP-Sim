@@ -39,6 +39,7 @@ pub const PUMP_POD: u8 = 0;
 pub const PUMP_YPSO: u8 = 1;
 pub const PUMP_MEDTRUM: u8 = 2;
 pub const PUMP_TANDEM: u8 = 3;
+pub const PUMP_DANA: u8 = 4;
 
 const fn const_parse_usize(s: &str) -> Option<usize> {
     let b = s.as_bytes();
@@ -79,6 +80,7 @@ pub const fn pump_compiled(pump: u8) -> bool {
         PUMP_YPSO => cfg!(feature = "pump-ypso"),
         PUMP_MEDTRUM => cfg!(feature = "pump-medtrum"),
         PUMP_TANDEM => cfg!(feature = "pump-tandem"),
+        PUMP_DANA => cfg!(feature = "pump-dana"),
         _ => false,
     }
 }
@@ -93,6 +95,8 @@ pub const fn default_pump_id() -> u8 {
         PUMP_MEDTRUM
     } else if cfg!(feature = "pump-tandem") {
         PUMP_TANDEM
+    } else if cfg!(feature = "pump-dana") {
+        PUMP_DANA
     } else {
         PUMP_POD
     }
@@ -114,6 +118,9 @@ pub fn build_capabilities() -> CapabilitiesReport {
     }
     if cfg!(feature = "pump-tandem") {
         pumps.push(PumpKind::Tandem);
+    }
+    if cfg!(feature = "pump-dana") {
+        pumps.push(PumpKind::Dana);
     }
     let mut cgms = Vec::new();
     if cfg!(feature = "cgm-dexcom") {
@@ -139,6 +146,7 @@ pub fn pump_name(pump: u8) -> &'static str {
         PUMP_YPSO => "YpsoPump",
         PUMP_MEDTRUM => "Medtrum patch",
         PUMP_TANDEM => "Tandem pump",
+        PUMP_DANA => "Dana-i",
         _ => "Omnipod pod",
     }
 }

@@ -49,6 +49,8 @@ pub struct PumpsConfig {
     pub ypsopump: bool,
     pub medtrum: bool,
     pub tandem: bool,
+    #[serde(default)]
+    pub dana: bool,
 }
 
 impl Default for PumpsConfig {
@@ -59,6 +61,7 @@ impl Default for PumpsConfig {
             ypsopump: true,
             medtrum: true,
             tandem: true,
+            dana: true,
         }
     }
 }
@@ -71,11 +74,12 @@ impl PumpsConfig {
             ypsopump: false,
             medtrum: false,
             tandem: false,
+            dana: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.dash || self.omnipod5 || self.ypsopump || self.medtrum || self.tandem
+        self.dash || self.omnipod5 || self.ypsopump || self.medtrum || self.tandem || self.dana
     }
 }
 
@@ -228,6 +232,24 @@ impl SimConfig {
         }
     }
 
+    pub fn preset_dana_dexcom_c3() -> Self {
+        Self {
+            chip: Chip::Esp32C3,
+            pumps: PumpsConfig {
+                dana: true,
+                ..PumpsConfig::none()
+            },
+            cgms: CgmsConfig {
+                dexcom: true,
+                virtual_person: true,
+                caresens_air: false,
+                air_replay_path: None,
+            },
+            features: FeaturesConfig::for_chip(Chip::Esp32C3),
+            board: BoardConfig::for_chip(Chip::Esp32C3),
+        }
+    }
+
     pub fn preset_medtrum_air_c3() -> Self {
         Self {
             chip: Chip::Esp32C3,
@@ -269,6 +291,7 @@ impl SimConfig {
                 Self::preset_omnipod_dexcom_c3(),
             ),
             ("Tandem + Dexcom (C3)", Self::preset_tandem_dexcom_c3()),
+            ("Dana-i + Dexcom (C3)", Self::preset_dana_dexcom_c3()),
             ("Medtrum + Air (C3)", Self::preset_medtrum_air_c3()),
             ("CGM Only (C3)", Self::preset_cgm_only_c3()),
         ]

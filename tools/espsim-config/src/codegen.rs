@@ -40,6 +40,9 @@ pub fn build_plan(cfg: &SimConfig) -> BuildPlan {
     if cfg.pumps.tandem {
         features.push("pump-tandem".into());
     }
+    if cfg.pumps.dana {
+        features.push("pump-dana".into());
+    }
     if cfg.cgms.dexcom {
         features.push("cgm-dexcom".into());
     }

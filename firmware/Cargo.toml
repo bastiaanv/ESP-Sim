@@ -13,6 +13,7 @@ default = [
     "pump-ypso",
     "pump-medtrum",
     "pump-tandem",
+    "pump-dana",
     "cgm-dexcom",
     "cgm-person",
     "cgm-air",
@@ -25,6 +26,7 @@ pump-o5 = ["pump-dash", "espsim-dashpod/o5"]
 pump-ypso = ["dep:espsim-ypso"]
 pump-medtrum = ["dep:espsim-medtrum"]
 pump-tandem = ["dep:espsim-tandem"]
+pump-dana = ["dep:espsim-dana"]
 cgm-dexcom = ["dep:espsim-cgm", "espsim-cgm/dexcom"]
 cgm-person = ["cgm-dexcom", "espsim-cgm/person"]
 cgm-air = ["dep:espsim-cgm", "espsim-cgm/air"]
@@ -41,6 +43,7 @@ espsim-dashpod = { path = "../crates/espsim-dashpod", optional = true }
 espsim-ypso = { path = "../crates/espsim-ypso", optional = true }
 espsim-medtrum = { path = "../crates/espsim-medtrum", optional = true }
 espsim-tandem = { path = "../crates/espsim-tandem", optional = true }
+espsim-dana = { path = "../crates/espsim-dana", optional = true }
 espsim-cgm = { path = "../crates/espsim-cgm", optional = true }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

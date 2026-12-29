@@ -63,6 +63,7 @@ pub enum PumpKind {
     Ypsopump,
     Medtrum,
     Tandem,
+    Dana,
 }
 
 impl PumpKind {
@@ -73,6 +74,7 @@ impl PumpKind {
             Self::Ypsopump => "pump-ypso",
             Self::Medtrum => "pump-medtrum",
             Self::Tandem => "pump-tandem",
+            Self::Dana => "pump-dana",
         }
     }
 
@@ -83,6 +85,7 @@ impl PumpKind {
             Self::Ypsopump => "YpsoPump",
             Self::Medtrum => "Medtrum Nano",
             Self::Tandem => "Tandem Mobi",
+            Self::Dana => "Sooil Dana-i",
         }
     }
 }
@@ -121,6 +124,7 @@ pub struct Capabilities {
     pub ypsopump: bool,
     pub medtrum: bool,
     pub tandem: bool,
+    pub dana: bool,
     pub dexcom: bool,
     pub virtual_person: bool,
     pub caresens_air: bool,

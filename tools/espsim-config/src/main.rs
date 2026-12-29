@@ -71,7 +71,7 @@ enum Commands {
     Configure {
         #[arg(long, value_enum)]
         chip: ChipArg,
-        /// Comma-separated pumps: dash,o5,ypso,medtrum,tandem (or none)
+        /// Comma-separated pumps: dash,o5,ypso,medtrum,tandem,dana (or none)
         #[arg(long, default_value = "")]
         pumps: String,
         /// Comma-separated CGMs: dexcom,person,air (or none)
@@ -211,7 +211,10 @@ fn main() -> Result<()> {
                     "ypso" | "ypsopump" => cfg.pumps.ypsopump = true,
                     "medtrum" => cfg.pumps.medtrum = true,
                     "tandem" => cfg.pumps.tandem = true,
-                    other => bail!("unknown pump '{other}' (expected dash,o5,ypso,medtrum,tandem)"),
+                    "dana" | "dana-i" => cfg.pumps.dana = true,
+                    other => {
+                        bail!("unknown pump '{other}' (expected dash,o5,ypso,medtrum,tandem,dana)")
+                    }
                 }
             }
             cfg.cgms = config::CgmsConfig::none();
@@ -545,5 +548,40 @@ mod tests {
                 "usb-control"
             ]
         );
+    }
+
+    #[test]
+    fn dana_preset_codegen_and_toml_compat() {
+        let cfg = SimConfig::preset_dana_dexcom_c3();
+        assert!(cfg.pumps.dana);
+        assert!(cfg.pumps.any());
+
+        let s = toml::to_string_pretty(&cfg).unwrap();
+        let decoded: SimConfig = toml::from_str(&s).unwrap();
+        assert_eq!(decoded, cfg);
+
+        let plan = codegen::build_plan(&cfg);
+        assert_eq!(
+            plan.features,
+            vec![
+                "esp32c3",
+                "pump-dana",
+                "cgm-dexcom",
+                "cgm-person",
+                "display",
+                "usb-control"
+            ]
+        );
+
+        let legacy_toml = s
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("dana"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let legacy_decoded: SimConfig = toml::from_str(&legacy_toml).unwrap();
+        assert!(!legacy_decoded.pumps.dana);
+        assert!(SimConfig::presets()
+            .iter()
+            .any(|(name, _)| *name == "Dana-i + Dexcom (C3)"));
     }
 }

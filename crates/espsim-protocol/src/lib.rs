@@ -94,6 +94,8 @@ pub enum CommandRoute {
     PatchLog,
     TandemStatus,
     TandemCommand,
+    DanaStatus,
+    DanaCommand,
     CgmStatus,
     CgmCommand,
     SettingsStatus,
@@ -122,6 +124,8 @@ impl CommandRoute {
             "patch.log" => Self::PatchLog,
             "tandem.status" => Self::TandemStatus,
             "tandem.command" => Self::TandemCommand,
+            "dana.status" => Self::DanaStatus,
+            "dana.command" => Self::DanaCommand,
             "cgm.status" | "g7.status" => Self::CgmStatus,
             "cgm.command" | "g7.command" => Self::CgmCommand,
             "settings.status" => Self::SettingsStatus,
@@ -150,6 +154,8 @@ impl CommandRoute {
             ("GET", "/patch/log") => Self::PatchLog,
             ("GET", "/tandem") => Self::TandemStatus,
             ("POST", "/tandem") => Self::TandemCommand,
+            ("GET", "/dana") => Self::DanaStatus,
+            ("POST", "/dana") => Self::DanaCommand,
             ("GET", "/cgm/status") | ("GET", "/g7/status") => Self::CgmStatus,
             ("POST", "/cgm/command") | ("POST", "/g7/command") => Self::CgmCommand,
             ("GET", "/settings/status") => Self::SettingsStatus,
@@ -179,6 +185,8 @@ impl CommandRoute {
             "patch.log",
             "tandem.status",
             "tandem.command",
+            "dana.status",
+            "dana.command",
             "cgm.status",
             "cgm.command",
             "settings.status",
@@ -383,6 +391,22 @@ mod tests {
         assert_eq!(
             CommandRoute::from_http("POST", "/wifi"),
             CommandRoute::from_usb_cmd("wifi.set")
+        );
+        assert_eq!(
+            CommandRoute::from_http("GET", "/dana"),
+            CommandRoute::from_usb_cmd("dana.status")
+        );
+        assert_eq!(
+            CommandRoute::from_http("GET", "/dana"),
+            CommandRoute::DanaStatus
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/dana"),
+            CommandRoute::from_usb_cmd("dana.command")
+        );
+        assert_eq!(
+            CommandRoute::from_http("POST", "/dana"),
+            CommandRoute::DanaCommand
         );
         assert_eq!(
             CommandRoute::from_http("GET", "/nope"),

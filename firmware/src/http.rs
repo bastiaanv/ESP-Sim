@@ -33,6 +33,7 @@ extern "C" fn do_restart(_arg: *mut c_void) {
 
 pub fn restart_soon() {
     crate::medtrum_app::flush();
+    crate::dana_app::flush();
     let mut slot = RESTART_TIMER.lock().unwrap();
     if *slot == 0 {
         let args = sys::esp_timer_create_args_t {
@@ -516,6 +517,8 @@ pub fn start() {
     reg(server, c"/patch/log", get, Some(route_dispatch_handler));
     reg(server, c"/tandem", get, Some(route_dispatch_handler));
     reg(server, c"/tandem", post, Some(route_dispatch_handler));
+    reg(server, c"/dana", get, Some(route_dispatch_handler));
+    reg(server, c"/dana", post, Some(route_dispatch_handler));
     reg(
         server,
         c"/settings/status",

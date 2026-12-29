@@ -9,8 +9,8 @@ use esp_idf_sys as sys;
 use espsim_protocol::CommandRoute;
 
 use crate::config::{
-    self, active_chip, pump_compiled, pump_name, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_MEDTRUM,
-    PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
+    self, active_chip, pump_compiled, pump_name, ESPSIM_BUILD_EPOCH, ESPSIM_TZ, PUMP_DANA,
+    PUMP_MEDTRUM, PUMP_POD, PUMP_TANDEM, PUMP_YPSO,
 };
 use crate::json_util;
 use crate::store;
@@ -53,10 +53,10 @@ fn handle_pump_select(body: &str) -> RouteResponse {
     let Some(pump_i) = json_util::j_i64(&v, "pump") else {
         return err(400, "missing pump");
     };
-    if !(i64::from(PUMP_POD)..=i64::from(PUMP_TANDEM)).contains(&pump_i) {
+    if !(i64::from(PUMP_POD)..=i64::from(PUMP_DANA)).contains(&pump_i) {
         return err(
             400,
-            "pump is 0 (Omnipod pod), 1 (YpsoPump), 2 (Medtrum base) or 3 (Tandem pump)",
+            "pump is 0 (Omnipod pod), 1 (YpsoPump), 2 (Medtrum base), 3 (Tandem pump) or 4 (Dana-i)",
         );
     }
     let pump = pump_i as u8;
@@ -279,6 +279,24 @@ pub fn handle_route(route: CommandRoute, body: &str, query: Option<RouteQuery>) 
                 return err(404, "the board is not a Tandem pump");
             }
             match crate::tandem_app::command(body) {
+                Ok(s) => RouteResponse::Json(s),
+                Err(e) => err(400, e),
+            }
+        }
+        CommandRoute::DanaStatus => {
+            if bp != PUMP_DANA {
+                return err(404, "the board is not a Dana-i");
+            }
+            match crate::dana_app::status_json() {
+                Some(s) => RouteResponse::Json(s),
+                None => err(500, "dana not running"),
+            }
+        }
+        CommandRoute::DanaCommand => {
+            if bp != PUMP_DANA {
+                return err(404, "the board is not a Dana-i");
+            }
+            match crate::dana_app::command(body) {
                 Ok(s) => RouteResponse::Json(s),
                 Err(e) => err(400, e),
             }

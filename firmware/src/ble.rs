@@ -36,7 +36,7 @@ use esp_idf_sys as sys;
 use espsim_core::adv_watch::AdvWatch;
 use espsim_core::bond_half::{bond_cgm_irks, bond_half_pick, BondAddr, BondIrk, BOND_CGM_NS};
 
-use crate::config::{PUMP_MEDTRUM, PUMP_TANDEM, PUMP_YPSO};
+use crate::config::{PUMP_DANA, PUMP_MEDTRUM, PUMP_TANDEM, PUMP_YPSO};
 use crate::json_util;
 use crate::store;
 
@@ -59,6 +59,11 @@ use crate::tandem_app::TandemEv;
 use espsim_tandem::{
     td_chr_uuid, td_chr_writable, td_manufacturer_data, TdChr, TdPairingState, TD_SERVICE_UUID16,
 };
+
+#[cfg(feature = "pump-dana")]
+use crate::dana_app::DanaEv;
+#[cfg(feature = "pump-dana")]
+use espsim_dana::{NOTIFY_UUID16, SERVICE_UUID16, WRITE_UUID16};
 
 #[cfg(feature = "pump-ypso")]
 use espsim_ypso::{
@@ -232,6 +237,8 @@ static POD_EVENTS: EventQueue<DashEv> = EventQueue::new(64);
 static MEDTRUM_EVENTS: EventQueue<MedtrumEv> = EventQueue::new(16);
 #[cfg(feature = "pump-tandem")]
 static TANDEM_EVENTS: EventQueue<TandemEv> = EventQueue::new(16);
+#[cfg(feature = "pump-dana")]
+static DANA_EVENTS: EventQueue<DanaEv> = EventQueue::new(32);
 
 struct AdvState {
     pod_type: u8,
@@ -248,6 +255,7 @@ struct AdvState {
     tandem_set: bool,
     tandem_state: u8,
     tandem_name: String,
+    dana_name: String,
     ypso_name: String,
     pump_watch: AdvWatch,
     cgm_watch: AdvWatch,
@@ -270,6 +278,7 @@ impl AdvState {
             tandem_set: false,
             tandem_state: 0,
             tandem_name: String::new(),
+            dana_name: String::new(),
             ypso_name: String::new(),
             pump_watch: AdvWatch::new(),
             cgm_watch: AdvWatch::new(),
@@ -282,6 +291,7 @@ static ADV: Mutex<AdvState> = Mutex::new(AdvState::new());
 static YPSO_MODE: AtomicBool = AtomicBool::new(false);
 static MEDTRUM_MODE: AtomicBool = AtomicBool::new(false);
 static TANDEM_MODE: AtomicBool = AtomicBool::new(false);
+static DANA_MODE: AtomicBool = AtomicBool::new(false);
 static SYNCED: AtomicBool = AtomicBool::new(false);
 static MEDTRUM_STATUS_NOTIFY: AtomicBool = AtomicBool::new(false);
 static LISTENING: AtomicBool = AtomicBool::new(false);
@@ -293,6 +303,8 @@ static POD_CONN: AtomicU16 = AtomicU16::new(CONN_NONE);
 static CGM_CONNS: [AtomicU16; AIR_CONNS] = [AtomicU16::new(CONN_NONE), AtomicU16::new(CONN_NONE)];
 static MEDTRUM_CONN: AtomicU16 = AtomicU16::new(CONN_NONE);
 static TANDEM_CONN: AtomicU16 = AtomicU16::new(CONN_NONE);
+static DANA_CONN: AtomicU16 = AtomicU16::new(CONN_NONE);
+static DANA_PASSKEY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static OWN_ADDR_TYPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 // Characteristic value handles populated by NimBLE during registration.
@@ -306,6 +318,8 @@ static mut AIR_HANDLE: [u16; 10] = [0; 10];
 static mut YPSO_HANDLE: [u16; 45] = [0; 45];
 static mut TANDEM_HANDLE: [u16; 6] = [0; 6];
 static mut TANDEM_FFE8_HANDLE: u16 = 0;
+static mut DANA_NOTIFY_HANDLE: u16 = 0;
+static mut DANA_WRITE_HANDLE: u16 = 0;
 
 // Static UUID descriptors referenced by NimBLE GATT tables.
 static GAP_SVC_UUID: sys::ble_uuid16_t = uuid16(0x1800);
@@ -354,6 +368,13 @@ static DIS_MODEL_UUID: sys::ble_uuid16_t = uuid16(0x2a24);
 static DIS_SERIAL_UUID: sys::ble_uuid16_t = uuid16(0x2a25);
 static DIS_SW_UUID: sys::ble_uuid16_t = uuid16(0x2a28);
 
+#[cfg(feature = "pump-dana")]
+static DANA_SVC_UUID: sys::ble_uuid16_t = uuid16(SERVICE_UUID16);
+#[cfg(feature = "pump-dana")]
+static DANA_NOTIFY_UUID: sys::ble_uuid16_t = uuid16(NOTIFY_UUID16);
+#[cfg(feature = "pump-dana")]
+static DANA_WRITE_UUID: sys::ble_uuid16_t = uuid16(WRITE_UUID16);
+
 static mut GAP_LISTENER: sys::ble_gap_event_listener = sys::ble_gap_event_listener {
     fn_: None,
     arg: std::ptr::null_mut(),
@@ -397,6 +418,8 @@ fn set_name(instance: u8) -> &'static str {
             "YpsoPump"
         } else if TANDEM_MODE.load(Ordering::Relaxed) {
             "Tandem pump"
+        } else if DANA_MODE.load(Ordering::Relaxed) {
+            "Dana-i"
         } else {
             "pod"
         }
@@ -474,6 +497,8 @@ extern "C" fn gap_access(
                 st.ypso_name.clone()
             } else if TANDEM_MODE.load(Ordering::Relaxed) {
                 st.tandem_name.clone()
+            } else if DANA_MODE.load(Ordering::Relaxed) {
+                st.dana_name.clone()
             } else if MEDTRUM_MODE.load(Ordering::Relaxed) {
                 "MT".to_string()
             } else {
@@ -792,6 +817,46 @@ extern "C" fn tandem_unused_access(
     }
 }
 
+#[cfg(feature = "pump-dana")]
+extern "C" fn dana_notify_access(
+    _conn_handle: u16,
+    _attr_handle: u16,
+    ctxt: *mut sys::ble_gatt_access_ctxt,
+    _arg: *mut c_void,
+) -> c_int {
+    unsafe {
+        if (*ctxt).op as u32 == sys::BLE_GATT_ACCESS_OP_READ_CHR {
+            0
+        } else {
+            sys::BLE_ATT_ERR_REQ_NOT_SUPPORTED as c_int
+        }
+    }
+}
+
+#[cfg(feature = "pump-dana")]
+extern "C" fn dana_write_access(
+    conn_handle: u16,
+    _attr_handle: u16,
+    ctxt: *mut sys::ble_gatt_access_ctxt,
+    _arg: *mut c_void,
+) -> c_int {
+    unsafe {
+        if (*ctxt).op as u32 != sys::BLE_GATT_ACCESS_OP_WRITE_CHR {
+            return sys::BLE_ATT_ERR_REQ_NOT_SUPPORTED as c_int;
+        }
+        let mut buf = [0u8; 256];
+        let len = match mbuf_flat((*ctxt).om, &mut buf) {
+            Ok(n) => n,
+            Err(rc) => return rc,
+        };
+        if conn_handle != DANA_CONN.load(Ordering::Relaxed) {
+            return 0;
+        }
+        DANA_EVENTS.push(DanaEv::Write(buf[..len].to_vec()), "Dana-i");
+        0
+    }
+}
+
 // ---- GATT service table builders ---------------------------------------------
 
 fn leak_svcs(svcs: Vec<sys::ble_gatt_svc_def>) -> *const sys::ble_gatt_svc_def {
@@ -1061,6 +1126,36 @@ fn build_tandem_services() -> *const sys::ble_gatt_svc_def {
             type_: sys::BLE_GATT_SVC_TYPE_PRIMARY as u8,
             uuid: &TANDEM_FDFA_UUID.u,
             characteristics: leak_chrs(fdfa_chrs),
+            ..Default::default()
+        },
+        sys::ble_gatt_svc_def::default(),
+    ])
+}
+
+#[cfg(feature = "pump-dana")]
+fn build_dana_services() -> *const sys::ble_gatt_svc_def {
+    let chrs = vec![
+        sys::ble_gatt_chr_def {
+            uuid: &DANA_NOTIFY_UUID.u,
+            access_cb: Some(dana_notify_access),
+            flags: (sys::BLE_GATT_CHR_F_READ | sys::BLE_GATT_CHR_F_NOTIFY) as u16,
+            val_handle: std::ptr::addr_of_mut!(DANA_NOTIFY_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def {
+            uuid: &DANA_WRITE_UUID.u,
+            access_cb: Some(dana_write_access),
+            flags: (sys::BLE_GATT_CHR_F_WRITE | sys::BLE_GATT_CHR_F_WRITE_NO_RSP) as u16,
+            val_handle: std::ptr::addr_of_mut!(DANA_WRITE_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def::default(),
+    ];
+    leak_svcs(vec![
+        sys::ble_gatt_svc_def {
+            type_: sys::BLE_GATT_SVC_TYPE_PRIMARY as u8,
+            uuid: &DANA_SVC_UUID.u,
+            characteristics: leak_chrs(chrs),
             ..Default::default()
         },
         sys::ble_gatt_svc_def::default(),
@@ -1446,9 +1541,45 @@ fn tandem_advertise_now() {
 #[cfg(not(feature = "pump-tandem"))]
 fn tandem_advertise_now() {}
 
+#[cfg(feature = "pump-dana")]
+fn dana_advertise_now() {
+    if !SYNCED.load(Ordering::Relaxed) || DANA_CONN.load(Ordering::Relaxed) != CONN_NONE {
+        return;
+    }
+    let name = ADV.lock().unwrap().dana_name.clone();
+    if name.is_empty() {
+        return;
+    }
+    let mut fields = sys::ble_hs_adv_fields::default();
+    fields.flags = (sys::BLE_HS_ADV_F_DISC_GEN | sys::BLE_HS_ADV_F_BREDR_UNSUP) as u8;
+    fields.uuids16 = &DANA_SVC_UUID;
+    fields.num_uuids16 = 1;
+    fields.set_uuids16_is_complete(1);
+    fields.name = name.as_ptr();
+    fields.name_len = name.len() as u8;
+    fields.set_name_is_complete(1);
+    let mut rsp = sys::ble_hs_adv_fields::default();
+    rsp.name = name.as_ptr();
+    rsp.name_len = name.len() as u8;
+    rsp.set_name_is_complete(1);
+    unsafe { adv_start(POD_INSTANCE, &fields, &rsp, None, Some(dana_gap_event)) };
+}
+
+#[cfg(not(feature = "pump-dana"))]
+fn dana_advertise_now() {}
+
 // ---- security & split bond store ---------------------------------------------
 
 unsafe fn security_for(pump_link: bool) {
+    if pump_link && DANA_MODE.load(Ordering::Relaxed) {
+        sys::ble_hs_cfg.sm_io_cap = sys::BLE_HS_IO_DISPLAY_ONLY as u8;
+        sys::ble_hs_cfg.set_sm_mitm(1);
+        sys::ble_hs_cfg.sm_our_key_dist =
+            (sys::BLE_SM_PAIR_KEY_DIST_ENC | sys::BLE_SM_PAIR_KEY_DIST_ID) as u8;
+        sys::ble_hs_cfg.sm_their_key_dist =
+            (sys::BLE_SM_PAIR_KEY_DIST_ENC | sys::BLE_SM_PAIR_KEY_DIST_ID) as u8;
+        return;
+    }
     let display = pump_link && YPSO_MODE.load(Ordering::Relaxed);
     sys::ble_hs_cfg.sm_io_cap = if display {
         sys::BLE_HS_IO_DISPLAY_ONLY as u8
@@ -1497,7 +1628,8 @@ unsafe fn for_cgm(a: &sys::ble_addr_t) -> bool {
     if forced >= 0 {
         return forced == 1;
     }
-    let p = conn_peer(POD_CONN.load(Ordering::Relaxed), a);
+    let p = conn_peer(POD_CONN.load(Ordering::Relaxed), a)
+        .or_else(|| conn_peer(DANA_CONN.load(Ordering::Relaxed), a));
     let c = conn_peer(CGM_CONNS[0].load(Ordering::Relaxed), a)
         .or_else(|| conn_peer(CGM_CONNS[1].load(Ordering::Relaxed), a));
     match (p, c) {
@@ -2265,6 +2397,95 @@ extern "C" fn tandem_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void
     }
 }
 
+#[cfg(feature = "pump-dana")]
+unsafe fn dana_link_up(h: u16) {
+    if DANA_CONN.load(Ordering::Relaxed) == h || !link_exists(h) {
+        return;
+    }
+    DANA_CONN.store(h, Ordering::Relaxed);
+    security_for(true);
+    let _ = sys::ble_gap_security_initiate(h);
+    DANA_EVENTS.push(DanaEv::Connected, "Dana-i");
+}
+
+#[cfg(feature = "pump-dana")]
+extern "C" fn dana_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -> c_int {
+    unsafe {
+        let ev = &*event;
+        match ev.type_ as u32 {
+            sys::BLE_GAP_EVENT_CONNECT => {
+                let c = ev.__bindgen_anon_1.connect;
+                if connect_up(ev) {
+                    dana_link_up(c.conn_handle);
+                } else if DANA_CONN.load(Ordering::Relaxed) != c.conn_handle {
+                    dana_advertise_now();
+                }
+            }
+            sys::BLE_GAP_EVENT_DISCONNECT => {
+                let d = ev.__bindgen_anon_1.disconnect;
+                log::info!("ble: Dana-i disconnected (reason 0x{:x})", d.reason);
+                let _ = repair_end(
+                    &mut *std::ptr::addr_of_mut!(PUMP_REPAIR),
+                    d.conn.conn_handle,
+                    false,
+                );
+                DANA_CONN.store(CONN_NONE, Ordering::Relaxed);
+                DANA_EVENTS.push(DanaEv::Disconnected, "Dana-i");
+                dana_advertise_now();
+            }
+            sys::BLE_GAP_EVENT_ADV_COMPLETE => {
+                let h = adv_link(ev);
+                if h != CONN_NONE {
+                    dana_link_up(h);
+                }
+                let reason = ev.__bindgen_anon_1.adv_complete.reason;
+                let restart = ADV.lock().unwrap().pump_watch.ended(reason);
+                if restart && DANA_CONN.load(Ordering::Relaxed) == CONN_NONE {
+                    dana_advertise_now();
+                }
+            }
+            sys::BLE_GAP_EVENT_ENC_CHANGE => {
+                let ec = ev.__bindgen_anon_1.enc_change;
+                let _ = repair_end(
+                    &mut *std::ptr::addr_of_mut!(PUMP_REPAIR),
+                    ec.conn_handle,
+                    ec.status == 0,
+                );
+            }
+            sys::BLE_GAP_EVENT_MTU => {
+                log::info!("ble: Dana-i MTU {}", ev.__bindgen_anon_1.mtu.value);
+            }
+            sys::BLE_GAP_EVENT_PASSKEY_ACTION => {
+                let pk = ev.__bindgen_anon_1.passkey;
+                if pk.params.action as u32 == sys::BLE_SM_IOACT_DISP {
+                    let pin = DANA_PASSKEY.load(Ordering::Relaxed);
+                    log::warn!("ble: Dana-i pairing passkey {pin:06}: enter on phone");
+                    let mut io = sys::ble_sm_io {
+                        action: sys::BLE_SM_IOACT_DISP as u8,
+                        __bindgen_anon_1: sys::ble_sm_io__bindgen_ty_1 { passkey: pin },
+                    };
+                    let _ = sys::ble_sm_inject_io(pk.conn_handle, &mut io);
+                }
+            }
+            sys::BLE_GAP_EVENT_REPEAT_PAIRING => {
+                let rp = ev.__bindgen_anon_1.repeat_pairing;
+                let mut desc = sys::ble_gap_conn_desc::default();
+                if sys::ble_gap_conn_find(rp.conn_handle, &mut desc) == 0 {
+                    repair_begin(
+                        &mut *std::ptr::addr_of_mut!(PUMP_REPAIR),
+                        0,
+                        rp.conn_handle,
+                        &desc.peer_id_addr,
+                    );
+                }
+                return sys::BLE_GAP_REPEAT_PAIRING_RETRY as c_int;
+            }
+            _ => {}
+        }
+        0
+    }
+}
+
 extern "C" fn gap_listen(event: *mut sys::ble_gap_event, _arg: *mut c_void) -> c_int {
     unsafe {
         let ev = &*event;
@@ -2338,6 +2559,8 @@ extern "C" fn on_sync() {
             medtrum_advertise_now();
         } else if TANDEM_MODE.load(Ordering::Relaxed) {
             tandem_advertise_now();
+        } else if DANA_MODE.load(Ordering::Relaxed) {
+            dana_advertise_now();
         } else {
             pod_advertise_now();
         }
@@ -2365,10 +2588,13 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         YPSO_MODE.store(pump_mode == PUMP_YPSO, Ordering::Relaxed);
         MEDTRUM_MODE.store(pump_mode == PUMP_MEDTRUM, Ordering::Relaxed);
         TANDEM_MODE.store(pump_mode == PUMP_TANDEM, Ordering::Relaxed);
+        DANA_MODE.store(pump_mode == PUMP_DANA, Ordering::Relaxed);
         if let Some(name) = adv_name {
             let mut st = ADV.lock().unwrap();
             if pump_mode == PUMP_TANDEM {
                 st.tandem_name = name.to_string();
+            } else if pump_mode == PUMP_DANA {
+                st.dana_name = name.to_string();
             } else {
                 st.ypso_name = name.to_string();
             }
@@ -2399,6 +2625,10 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
             PUMP_TANDEM => {
                 #[cfg(feature = "pump-tandem")]
                 tables.push(build_tandem_services());
+            }
+            PUMP_DANA => {
+                #[cfg(feature = "pump-dana")]
+                tables.push(build_dana_services());
             }
             _ => {
                 #[cfg(feature = "pump-dash")]
@@ -2445,6 +2675,8 @@ pub fn adv_watch(now: i64) {
             st.medtrum_on && MEDTRUM_CONN.load(Ordering::Relaxed) == CONN_NONE
         } else if TANDEM_MODE.load(Ordering::Relaxed) {
             st.tandem_set && TANDEM_CONN.load(Ordering::Relaxed) == CONN_NONE
+        } else if DANA_MODE.load(Ordering::Relaxed) {
+            DANA_CONN.load(Ordering::Relaxed) == CONN_NONE
         } else {
             POD_CONN.load(Ordering::Relaxed) == CONN_NONE
         };
@@ -2466,6 +2698,8 @@ pub fn adv_watch(now: i64) {
             medtrum_advertise_now();
         } else if TANDEM_MODE.load(Ordering::Relaxed) {
             tandem_advertise_now();
+        } else if DANA_MODE.load(Ordering::Relaxed) {
+            dana_advertise_now();
         } else {
             pod_advertise_now();
         }
@@ -2494,7 +2728,8 @@ pub fn diag_line() {
         }
         let pump_up = POD_CONN.load(Ordering::Relaxed) != CONN_NONE
             || MEDTRUM_CONN.load(Ordering::Relaxed) != CONN_NONE
-            || TANDEM_CONN.load(Ordering::Relaxed) != CONN_NONE;
+            || TANDEM_CONN.load(Ordering::Relaxed) != CONN_NONE
+            || DANA_CONN.load(Ordering::Relaxed) != CONN_NONE;
         log::info!(
             "ble: radio pump {}, CGM {}/{}, host links {host_links}, set0 {}, set1 {}",
             if pump_up { "up" } else { "none" },
@@ -2825,4 +3060,37 @@ pub fn tandem_advertise(state: TdPairingState, name: &str) {
         st.tandem_name = name.to_string();
     }
     tandem_advertise_now();
+}
+
+// ---- Dana-i adapter hooks ----------------------------------------------------
+
+#[cfg(feature = "pump-dana")]
+pub fn dana_set_passkey(passkey: u32) {
+    DANA_PASSKEY.store(passkey, Ordering::Relaxed);
+}
+
+#[cfg(feature = "pump-dana")]
+pub fn dana_next_event(timeout: Duration) -> Option<DanaEv> {
+    DANA_EVENTS.pop_timeout(Some(timeout))
+}
+
+#[cfg(feature = "pump-dana")]
+pub fn dana_notify(data: &[u8]) {
+    unsafe { notify(DANA_CONN.load(Ordering::Relaxed), DANA_NOTIFY_HANDLE, data) };
+}
+
+#[cfg(feature = "pump-dana")]
+pub fn dana_connected() -> bool {
+    DANA_CONN.load(Ordering::Relaxed) != CONN_NONE
+}
+
+#[cfg(feature = "pump-dana")]
+pub fn dana_disconnect() {
+    let c = DANA_CONN.load(Ordering::Relaxed);
+    if c != CONN_NONE {
+        unsafe {
+            let _ =
+                sys::ble_gap_terminate(c, sys::ble_error_codes_BLE_ERR_REM_USER_CONN_TERM as u8);
+        }
+    }
 }

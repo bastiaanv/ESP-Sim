@@ -68,6 +68,7 @@ enum Field {
     Ypsopump,
     Medtrum,
     Tandem,
+    Dana,
     Dexcom,
     VirtualPerson,
     CaresensAir,
@@ -94,6 +95,7 @@ impl Field {
             Self::Ypsopump => "YpsoPump",
             Self::Medtrum => "Medtrum Nano",
             Self::Tandem => "Tandem Mobi",
+            Self::Dana => "Sooil Dana-i",
             Self::Dexcom => "Dexcom G6/G7",
             Self::VirtualPerson => "Virtual person glucose",
             Self::CaresensAir => "CareSens Air",
@@ -120,6 +122,7 @@ impl Field {
                 | Self::Ypsopump
                 | Self::Medtrum
                 | Self::Tandem
+                | Self::Dana
                 | Self::Dexcom
                 | Self::VirtualPerson
                 | Self::CaresensAir
@@ -332,6 +335,7 @@ impl App {
                 rows.push(Row::Item(ItemKind::Field(Field::Ypsopump)));
                 rows.push(Row::Item(ItemKind::Field(Field::Medtrum)));
                 rows.push(Row::Item(ItemKind::Field(Field::Tandem)));
+                rows.push(Row::Item(ItemKind::Field(Field::Dana)));
 
                 rows.push(Row::Header("CGMs"));
                 rows.push(Row::Item(ItemKind::Field(Field::Dexcom)));
@@ -474,6 +478,7 @@ impl App {
             Field::Ypsopump => check(self.cfg.pumps.ypsopump),
             Field::Medtrum => check(self.cfg.pumps.medtrum),
             Field::Tandem => check(self.cfg.pumps.tandem),
+            Field::Dana => check(self.cfg.pumps.dana),
             Field::Dexcom => check(self.cfg.cgms.dexcom),
             Field::VirtualPerson => check(self.cfg.cgms.virtual_person),
             Field::CaresensAir => check(self.cfg.cgms.caresens_air),
@@ -601,6 +606,10 @@ impl App {
                 }
                 Field::Tandem => {
                     self.cfg.pumps.tandem = !self.cfg.pumps.tandem;
+                    self.dirty = true;
+                }
+                Field::Dana => {
+                    self.cfg.pumps.dana = !self.cfg.pumps.dana;
                     self.dirty = true;
                 }
                 Field::Dexcom => {
@@ -1714,5 +1723,34 @@ mod tests {
         let small = Rect::new(2, 1, 30, 6);
         let rs = centered_rect(64, 10, small);
         assert_eq!(rs, Rect::new(2, 1, 30, 6));
+    }
+
+    #[test]
+    fn dana_field_toggles_and_follows_tandem() {
+        let mut app = test_app(SimConfig::preset_dana_dexcom_c3());
+        assert!(app.cfg.pumps.dana);
+        assert_eq!(app.value_string(Field::Dana), "[x]");
+        assert_eq!(Field::Dana.label(), "Sooil Dana-i");
+        assert!(Field::Dana.is_checkbox());
+
+        let items = app.selectable_items();
+        let tandem_pos = items
+            .iter()
+            .position(|&i| i == ItemKind::Field(Field::Tandem))
+            .unwrap();
+        assert_eq!(
+            items.get(tandem_pos + 1),
+            Some(&ItemKind::Field(Field::Dana))
+        );
+
+        select_item(&mut app, ItemKind::Field(Field::Dana));
+        app.activate();
+        assert!(!app.cfg.pumps.dana);
+        assert_eq!(app.value_string(Field::Dana), "[ ]");
+        assert!(app.dirty);
+
+        app.activate();
+        assert!(app.cfg.pumps.dana);
+        assert_eq!(app.value_string(Field::Dana), "[x]");
     }
 }

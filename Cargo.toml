@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/espsim-core",
     "crates/espsim-crypto",
+    "crates/espsim-dana",
     "crates/espsim-medtrum",
     "crates/espsim-protocol",
     "crates/espsim-ypso",

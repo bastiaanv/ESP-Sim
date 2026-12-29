@@ -112,6 +112,16 @@ pub fn estimate(cfg: &SimConfig) -> BudgetReport {
             ram_kb: 12 + history_kb,
         });
     }
+    if cfg.pumps.dana {
+        // Measured ESP32-S3 release delta (+50,576 B app image, +48 B static
+        // DRAM); RAM also counts the 8 KB task stack and DanaPump buffers
+        // (up to 256 records, 256 events, and 256 IOB dose entries).
+        items.push(BudgetItem {
+            name: "Sooil Dana-i",
+            flash_kb: 50,
+            ram_kb: 18,
+        });
+    }
     if cfg.cgms.dexcom {
         items.push(BudgetItem {
             name: "Dexcom G6/G7",

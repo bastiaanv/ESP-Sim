@@ -13,6 +13,7 @@ A Rust rewrite of [nightscout/ESP-Sim](https://github.com/nightscout/ESP-Sim) ta
 | YpsoPump (V02/V03/V05/V35/V65) | `pump-ypso` | `crates/espsim-ypso` | rockit YpsoPump driver |
 | Medtrum Nano (200U/300U + log) | `pump-medtrum` | `crates/espsim-medtrum` | MedtrumKit / rockit |
 | Tandem Mobi (EC-JPAKE) | `pump-tandem` | `crates/espsim-tandem` | [faketandem](https://github.com/jwoglom/faketandem) / [pumpX2](https://github.com/jwoglom/pumpX2) |
+| Sooil Dana-i | `pump-dana` | `crates/espsim-dana` | [DanaKit](https://github.com/bastiaanv/DanaKit) |
 | Dexcom G6 & G7 (+ virtual person) | `cgm-dexcom`, `cgm-person` | `crates/espsim-cgm` | [CGMBLEKit](https://github.com/LoopKit/CGMBLEKit) / [G7SensorKit](https://github.com/LoopKit/G7SensorKit) |
 | CareSens Air (+ replay) | `cgm-air`, `cgm-air-replay` | `crates/espsim-cgm` | [Juggluco](https://github.com/j-kaltes/Juggluco) |
 
@@ -78,7 +79,7 @@ espflash flash --monitor --partition-table partitions_4mb.csv \
 | `crates/espsim-core` | `#![no_std]` zero-dep core (portal, DNS, split bonds, `AdvWatch`, Wi-Fi fallback, 72×40 screen, capabilities) |
 | `crates/espsim-crypto` | `#![no_std]` RustCrypto primitives (AES, CCM/CMAC/GCM, ChaCha20-Poly1305, X25519, P-256, EC-JPAKE, Milenage, CRCs) |
 | `crates/espsim-protocol` | Shared `CapabilitiesReport`, JSON-Lines framing, and unified HTTP/USB `CommandRoute` |
-| `crates/espsim-{dashpod,ypso,medtrum,tandem,cgm}` | Pure `#![no_std]` pump and CGM simulator cores |
+| `crates/espsim-{dashpod,ypso,medtrum,tandem,dana,cgm}` | Pure `#![no_std]` pump and CGM simulator cores |
 | `firmware/` | ESP-IDF v5.5 binary (`esp-idf-sys`, NimBLE FFI, HTTP server, NVS, OTA, OLED, USB bridge, embedded HTML UI) |
 | `tools/espsim-config` | Interactive TUI + CLI configurator and flash/SRAM budget estimator |
 | `tools/{golden,o5golden,tandemgen}` | Reference vector and Tandem codec generators |

@@ -174,3 +174,20 @@ tools/tandemgen/gen.sh
 ```
 
 Set `FAKETANDEM_DIR=<checkout>` to test against a local faketandem checkout.
+
+---
+
+## Sooil Dana-i
+
+Compiled with `pump-dana` in `crates/espsim-dana`. Protocol framing, commands, and packet encryption follow [DanaKit](https://github.com/bastiaanv/DanaKit) (MIT).
+
+- **Bluetooth:** advertises a 10-character synthetic name (`SIMxxxxxXX`) and 16-bit service `0xFFF0` (notify `0xFFF1`, write `0xFFF2`). Pairs with LE passkey entry using the 6-digit pairing code shown on the panel/OLED, then applies Dana-i BLE 5 two-layer obfuscation.
+- **Simulated behavior:** status queries, basal profiles, temp basals (hourly plus 15/30-minute modes), step/extended/dual boluses, suspend/resume, refill and tube/cannula prime, alarms, delivery limits, review and event history.
+- **Persistence:** state is saved in NVS (`r_dana_v1`), keeping the newest 128 records/events across reboot.
+
+### Protocol assumptions (not verified against a real Dana-i pump)
+
+- **Second-dose busy refusal:** the simulator refuses a concurrent bolus with status code `0x04` (verified over BLE on ESP32-S3), but the exact status code a physical Dana-i returns is assumed.
+- **Minimum tube prime:** assumed `4.00 U` clears the not-primed block; the lowest amount a physical pump accepts is unverified.
+- **IOB curve:** approximated as a linear 4-hour decay rather than the pump's exact curve.
+- **Dana-i2 differences:** any protocol or behavior changes introduced by Dana-i2 are not modeled.

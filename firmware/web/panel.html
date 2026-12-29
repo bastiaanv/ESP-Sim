@@ -375,13 +375,28 @@ async function refreshBoard(){
       oV('ovPumpPaired', y.connected ? (y.authorized ? 'yes, authorised' : 'connected, not authorised') : 'not connected');
       oV('ovPumpRes', y.reservoir < 0 ? 'no cartridge' : (y.reservoir/100).toFixed(2)+' U');
       oV('ovPumpNote', 'reboot '+y.reboot+', read '+y.readCounter+', write '+y.writeCounter);
-    } else {
+    } else if (s.pump === 2) {
       const m = await (await fetch('/patch')).json();
       oChip('ovPumpState', m.connected ? 'connected' : 'not connected', m.connected ? 'ok' : '');
       oV('ovPumpModel', 'Medtrum '+m.model);
       oV('ovPumpPaired', 'base '+m.serial);
       oV('ovPumpRes', (Math.round(m.reservoir*100)/100)+' U');
       oV('ovPumpNote', (PATCH_STATES[m.state] || ('state '+m.state))+(PATCH_FAULTS.indexOf(m.state) >= 0 ? ' (fault)' : ''));
+    } else if (s.pump === 3) {
+      const t = await (await fetch('/tandem')).json();
+      oChip('ovPumpState', t.connected ? 'connected' : 'not connected', t.connected ? 'ok' : '');
+      oV('ovPumpModel', 'Tandem '+(t.name || ''));
+      oV('ovPumpPaired', (t.paired ? 'paired' : 'not paired')+', code '+(t.pairingCode || '—'));
+      oV('ovPumpRes', (Math.round(t.reservoir*10)/10)+' U');
+      oV('ovPumpNote', (t.suspended ? 'suspended' : 'delivering')+(t.alerts && t.alerts.length ? ' · '+t.alerts.length+' alert'+(t.alerts.length === 1 ? '' : 's') : ''));
+    } else if (s.pump === 4) {
+      const d = await (await fetch('/dana')).json();
+      oChip('ovPumpState', d.connected ? 'connected' : 'not connected', d.connected ? 'ok' : '');
+      oV('ovPumpModel', 'Dana-i '+(d.name || ''));
+      oV('ovPumpPaired', 'code '+(d.pairingCode || '—'));
+      oV('ovPumpRes', (Math.round(d.reservoir*100)/100)+' U');
+      const dState = d.alarm != null ? 'alarm '+d.alarm : d.suspended ? 'suspended' : !d.primed ? 'not primed' : 'delivering';
+      oV('ovPumpNote', dState+(d.dailyMaxReached ? ' · daily max' : ''));
     }
 
     const c = await (await fetch('/cgm/status')).json();

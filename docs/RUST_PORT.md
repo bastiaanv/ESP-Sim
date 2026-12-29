@@ -22,12 +22,13 @@ This branch (`rust-port`) ports ESP-Sim in-place from C to Rust, targeting **exc
 | `espsim-cgm` | `crates/espsim-cgm` | Yes + `alloc` | Done (Phase 2A) | Dexcom G6/G7, virtual person (`libm`), CareSens Air & AIRRPL1/2 replay |
 | `espsim-dashpod` | `crates/espsim-dashpod` | Yes + `alloc` | Done (Phase 2B) | Omnipod DASH & Omnipod 5 pod simulator (`o5` feature, `espsim-crypto`, X.509 cert, AID commands) |
 | `espsim-tandem` | `crates/espsim-tandem` | Yes + `alloc` | Done (Phase 3) | Tandem Mobi simulator + Rust codec/vectors generated from `faketandem` + live `tandem_stdio` conformance driver |
+| `espsim-dana` | `crates/espsim-dana` | Yes + `alloc` | Done | Sooil Dana-i simulator (BLE 5 two-layer obfuscation, basal/temp basal/boluses, alarms, limits, history) |
 | `espsim-firmware` | `firmware/` | ESP-IDF `std` | Done (Phase 4) | Board binary: NimBLE FFI, HTTP server, captive portal, OTA, OLED, optional USB JSON-Lines |
 
 ## Feature Flags (Target Firmware)
 
 - Chips: `esp32s3`, `esp32c3`
-- Pumps: `pump-dash`, `pump-o5` (implies `pump-dash`), `pump-ypso`, `pump-medtrum`, `pump-tandem`
+- Pumps: `pump-dash`, `pump-o5` (implies `pump-dash`), `pump-ypso`, `pump-medtrum`, `pump-tandem`, `pump-dana`
 - CGMs: `cgm-dexcom`, `cgm-person`, `cgm-air`, `cgm-air-replay`
 - System: `display`, `usb-control`
 
@@ -71,7 +72,7 @@ cargo run -p espsim-config -- print-features espsim.toml --json
 
 | Configuration | Target | Size (bytes) | OTA Limit (bytes) | Usage | Headroom |
 |---|---|---:|---:|---:|---:|
-| ESP32-S3 all-in (`default`) | `xtensa-esp32s3-espidf` | 1,676,608 | 3,145,728 | 53.3% | 1,469,120 B |
+| ESP32-S3 all-in (`default`, incl. `pump-dana`) | `xtensa-esp32s3-espidf` | 1,735,088 | 3,145,728 | 55.2% | 1,410,640 B |
 | ESP32-C3 Omnipod+Dexcom (`esp32c3,pump-dash,pump-o5,cgm-dexcom,cgm-person,display,usb-control`) | `riscv32imc-esp-espidf` | 1,705,184 | 2,031,616 | 83.9% | 326,432 B |
 | ESP32-C3 Tandem+Dexcom (`esp32c3,pump-tandem,cgm-dexcom,cgm-person,display,usb-control`) | `riscv32imc-esp-espidf` | 1,703,168 | 2,031,616 | 83.8% | 328,448 B |
 | ESP32-C3 CGM-only (`esp32c3,cgm-dexcom,cgm-person,cgm-air,display,usb-control`) | `riscv32imc-esp-espidf` | 1,633,696 | 2,031,616 | 80.4% | 397,920 B |
