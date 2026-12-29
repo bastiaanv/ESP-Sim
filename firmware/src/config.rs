@@ -22,6 +22,20 @@ pub const ESPSIM_TANDEM_HISTORY: usize = match const_parse_usize(env!("ESPSIM_TA
     None => 256,
 };
 pub const ESPSIM_MEDTRUM_MODEL: &str = env!("ESPSIM_MEDTRUM_MODEL");
+pub const ESPSIM_DANA_SERIAL: &str = env!("ESPSIM_DANA_SERIAL");
+pub const ESPSIM_DANA_PAIRING_CODE: &str = env!("ESPSIM_DANA_PAIRING_CODE");
+pub const ESPSIM_DANA_RESERVOIR_U: u16 = match const_parse_usize(env!("ESPSIM_DANA_RESERVOIR_U")) {
+    Some(v) if v <= 300 => v as u16,
+    Some(_) => 300,
+    None => 300,
+};
+pub const ESPSIM_DANA_BASAL_PROFILE: u8 = match env!("ESPSIM_DANA_BASAL_PROFILE").as_bytes() {
+    b"B" | b"b" | b"1" => 1,
+    b"C" | b"c" | b"2" => 2,
+    b"D" | b"d" | b"3" => 3,
+    _ => 0,
+};
+pub const ESPSIM_DANA_BASAL_RATES: &str = env!("ESPSIM_DANA_BASAL_RATES");
 pub const ESPSIM_DISPLAY_SDA: i32 = match const_parse_i64(env!("ESPSIM_DISPLAY_SDA")) {
     Some(v) => v as i32,
     None => 5,

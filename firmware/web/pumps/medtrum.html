@@ -1,0 +1,119 @@
+  <div id="medtrumPanel" hidden>
+<header>
+  <h1 id="mtitle">Medtrum patch</h1>
+  <span class="meta" id="mbase"></span>
+  <span class="chip" id="mlink" role="status">—</span>
+</header>
+
+  <section class="card" aria-labelledby="mh-status">
+    <h2 id="mh-status">Patch</h2>
+    <div class="big">
+      <span class="val" id="mreservoir">—</span>
+      <span class="unit">U in reservoir</span>
+      <span class="chip" id="mstate">—</span>
+    </div>
+    <dl>
+      <dt>Base serial</dt><dd id="mserial">—</dd>
+      <dt>Model</dt><dd id="mmodel">—</dd>
+      <dt>Patch state</dt><dd id="mstateName">—</dd>
+      <dt>Prime progress</dt><dd id="mprime">—</dd>
+      <dt>Patch clock</dt><dd id="mclock">—</dd>
+      <dt>Battery</dt><dd id="mbattery">—</dd>
+      <dt>Fault</dt><dd id="mfault">—</dd>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="mh-model">
+    <h2 id="mh-model">Base model</h2>
+    <div class="row">
+      <div><label for="mmodelIn">Model</label>
+        <select id="mmodelIn"><option value="200">200U (MD0201)</option><option value="300">300U (MD8301)</option></select></div>
+      <div style="flex:0"><button class="primary" id="mmodelSet">Set model</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">The model is the base serial the app reads out of the advertisement. Switching it ends the activation, so the phone activates a fresh patch.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-serial">
+    <h2 id="mh-serial">Base serial</h2>
+    <div class="sn">
+      <div class="sn-main">
+        <div class="row">
+          <div><label for="msnIn">Base serial (enter this in the app)</label><input id="msnIn" maxlength="8" autocomplete="off" placeholder="4A12D828"></div>
+          <div style="flex:0"><button class="primary" id="msnSet">Set serial</button></div>
+        </div>
+        <div class="row sn-new">
+          <div style="flex:none;min-width:0"><button id="msnNew" style="white-space:nowrap">Generate a new serial</button></div>
+        </div>
+      </div>
+      <figure class="qr"><div id="mqr" role="img" aria-label="QR code of the base serial"></div><figcaption>Scan SN</figcaption></figure>
+    </div>
+    <div class="muted" style="margin-top:8px">Type this exact string in the app when it asks for the base serial: 4A12D828 is a 200U base (MD0201), 52DF1614 a 300U base (MD8301). The advertisement carries it reversed (28 D8 12 4A), which is the form the app matches on; the string above stays the one you type. A serial the app cannot derive a model from is refused here. <strong>Generate a new serial</strong> makes a fresh one in the same model: a different serial is a different base, so the app forgets the one it paired with.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-res">
+    <h2 id="mh-res">Reservoir</h2>
+    <div class="row">
+      <div><label for="mresIn">Units in the reservoir (0–300)</label><input type="number" id="mresIn" min="0" max="300" step="0.05"></div>
+      <div style="flex:0"><button class="primary" id="mresSet">Set</button></div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-state">
+    <h2 id="mh-state">Patch state</h2>
+    <div class="row">
+      <div><label for="mstateIn">Patch state</label><select id="mstateIn"></select></div>
+      <div style="flex:0"><button class="primary" id="mstateSet">Set state</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">A real patch moves through priming and activation on its own; here you can drop it into any state to see how the app reacts.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-fault">
+    <h2 id="mh-fault">Fault</h2>
+    <label for="mfaultIn">Fault code</label>
+    <select id="mfaultIn"></select>
+    <div class="actions">
+      <button class="danger" id="mfaultSet">Trigger fault</button>
+      <button id="mfaultClear">Clear fault</button>
+    </div>
+    <div class="muted" style="margin-top:8px">A faulted patch stops delivery and must be replaced.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-crash">
+    <h2 id="mh-crash">Unacknowledged command</h2>
+    <div class="actions" style="margin-top:0">
+      <button class="danger" id="mcrash">Crash next command</button>
+    </div>
+    <div class="muted" style="margin-top:8px">The ESP32 reboots at the next command, leaving the phone without a response, then comes back as the same base. Watch how the app recovers.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-new">
+    <h2 id="mh-new">New patch</h2>
+    <div class="actions" style="margin-top:0"><button class="danger" id="mnewPatch">Forget this patch and start a new one</button></div>
+    <div class="muted" style="margin-top:8px">Clears the activation and delivery and sets the state to idle: the next phone activates a fresh patch on the same base. The app can prime only once the state is filled, so set it above first. Deactivating the patch from the app does the same.</div>
+  </section>
+
+  <section class="card" aria-labelledby="mh-hist">
+    <h2 id="mh-hist">Patch history</h2>
+    <details id="mhist">
+      <summary>Show the records the patch wrote and the reads the app made</summary>
+      <div class="muted" style="margin:8px 0" id="mhistSummary">—</div>
+      <h3 style="font-size:15px;margin:14px 0 6px">Records written</h3>
+      <div class="muted" style="margin-bottom:6px">Newest first, in the order the patch wrote them. A basal segment is written when it <em>ends</em>, so it can come after records dated later than its start. Amounts are units, rates units per hour.</div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>#</th><th>Record</th><th>When</th><th>Details</th></tr></thead>
+        <tbody id="mhistRecords"></tbody>
+      </table></div>
+      <div class="actions"><button id="mhistOlder" hidden>Show older records</button></div>
+      <h3 style="font-size:15px;margin:14px 0 6px">Reads by the app</h3>
+      <div class="muted" style="margin-bottom:6px">The most recent history reads, newest first. <strong>Unverified</strong> marks an answer that hasn't been confirmed on a real patch: what a real patch answers for a record it doesn't hold is not known.</div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>When</th><th>Asked for</th><th>Answer</th></tr></thead>
+        <tbody id="mhistReads"></tbody>
+      </table></div>
+    </details>
+    <div class="muted" style="margin-top:8px">The simulator's own log: compare it with the app's patch history to see whether the app reads what the patch wrote. Only the newest 128 records survive a restart of the board; reads are not kept.</div>
+  </section>
+
+  <div class="muted" id="mmsg" role="status" aria-live="polite"></div>
+
+  </div>

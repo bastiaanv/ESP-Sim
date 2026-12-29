@@ -6,7 +6,7 @@
 
 ## Web Pages
 
-All HTML pages are gzip-compressed at build time, served with `ETag` (derived from `app_elf_sha256`), and answer `304 Not Modified` on matching `If-None-Match`. `/` and `/pump` fetch `GET /capabilities` on load and hide controls not compiled into the active firmware.
+All HTML pages are assembled from modular per-device partials in `firmware/web/` (including only compiled-in pumps and CGMs), minified, and gzip-compressed at build time by `firmware/build.rs`, then served with `ETag` (derived from `app_elf_sha256`) and `304 Not Modified` on matching `If-None-Match`. `/` and `/pump` also fetch `GET /capabilities` on load as a runtime guard.
 
 | Page | Description | Aliases |
 |---|---|---|
@@ -27,7 +27,7 @@ All HTML pages are gzip-compressed at build time, served with `ETag` (derived fr
 | `/ypso` | `GET`, `POST` | YpsoPump status/commands and `pumpSelect` switcher |
 | `/patch`, `/patch/log` | `GET`, `POST` | Medtrum Nano status/commands and record log (`?before=N&max=M`) |
 | `/tandem` | `GET`, `POST` | Tandem Mobi status and commands (`tandemPairingCode`, `tandemPairingState`, `tandemForget`, `tandemNew`, `tandemReservoir`, `tandemBattery`, `tandemBasalCycle`, `tandemRaise`, `tandemCartridgeInsert`, `tandemFillButton`) |
-| `/dana` | `GET`, `POST` | Sooil Dana-i status and commands (`danaSuspend`, `danaRefill`, `danaPrime`, `danaSetReservoir`, `danaSetBattery`, `danaAlarm`, `danaClearAlarm`, `danaSetLimits`, `danaForgetBonds`, `danaReset`, `danaNewPump`) |
+| `/dana` | `GET`, `POST` | Sooil Dana-i status and commands (`danaSuspend`, `danaRefill`, `danaPrime`, `danaSetReservoir`, `danaSetBattery`, `danaAlarm`, `danaClearAlarm`, `danaSetClockOffset`, `danaSetLimits`, `danaForgetBonds`, `danaReset`, `danaNewPump`) |
 | `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, and CareSens Air status/commands (also aliased at `/g7/*`) |
 | `/settings/status` | `GET` | Wi-Fi/AP state, IP, clock, TZ, firmware metadata, active pump, internal SRAM & PSRAM stats |
 | `/settings/wifi`, `/wifi` | `POST` | Save `{"ssid": "...", "password": "..."}` (empty clears) and reboot |
@@ -186,6 +186,7 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `danaSetBattery`: `{"command":"danaSetBattery","percent":0..100}`
   - `danaAlarm`: `{"command":"danaAlarm","code":1..255}`
   - `danaClearAlarm`: `{"command":"danaClearAlarm"}`
+  - `danaSetClockOffset`: `{"command":"danaSetClockOffset","minutes":-1440..1440}` (or `"seconds":-86400..86400`; shifts pump clock relative to board time without a time-change event)
   - `danaSetLimits`: `{"command":"danaSetLimits","maxBolus":0..80,"maxDaily":0..300,"maxBasal":0..30}`
   - `danaForgetBonds`: `{"command":"danaForgetBonds"}`
   - `danaReset`: `{"command":"danaReset"}` (keeps advertised name and pairing code)

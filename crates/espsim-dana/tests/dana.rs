@@ -358,6 +358,34 @@ fn settings_are_kept() {
 }
 
 #[test]
+fn clock_desync_shifts_reported_time_and_resyncs() {
+    let mut p = Phone::new();
+    let base_secs = T0 / 1000;
+
+    p.pump.set_clock_offset_ms(-10 * MIN);
+    assert_eq!(p.pump.clock_offset_ms(), -600_000);
+    assert_eq!(p.pump.pump_time_secs(), base_secs - 600);
+    assert_eq!(time::from_bytes(&p.ask(0x78, &[])), Some(base_secs - 600));
+    assert_eq!(time::from_bytes(&p.ask(0x70, &[])), Some(base_secs - 600));
+    assert!(
+        !p.events().iter().any(|e| e.0 == 16),
+        "desync must not record TIME_CHANGE"
+    );
+
+    p.pump.set_clock_offset_ms(15 * MIN);
+    assert_eq!(time::from_bytes(&p.ask(0x78, &[])), Some(base_secs + 900));
+
+    let restored = DanaPump::load(&p.pump.save(128)).expect("loads");
+    assert_eq!(restored.clock_offset_ms(), 900_000);
+
+    let mut sync = time::to_bytes(base_secs).to_vec();
+    sync.push(0);
+    assert_eq!(p.ask(0x79, &sync), [0]);
+    assert_eq!(p.pump.clock_offset_ms(), 0);
+    assert!(p.events().iter().any(|e| e.0 == 16));
+}
+
+#[test]
 fn event_history_returns_the_newest_200() {
     let mut p = Phone::new();
     for _ in 0..105 {

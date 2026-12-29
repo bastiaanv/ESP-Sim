@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>Home | ESP-Sim</title>
+<style>
+{{BASE_CSS}}
+  .val.sm { font-size:22px; font-weight:600; }
+  .openLink { float:right; font-size:12px; text-transform:none; letter-spacing:0; font-weight:400; }
+  .seg button { min-width:130px; }
+  .subbox { margin-top:14px; padding:12px; border:1px solid var(--line); border-radius:9px; }
+  .subbox h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:0 0 8px; }
+  body.cgm-page .page-home { display:none !important; }
+  body:not(.cgm-page) .page-cgm { display:none !important; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="brand"><img src="/favicon.svg" alt="">ESP-Sim</span>
+  <a href="/" id="navHome">Home</a>
+  <a href="/cgm" id="navCgm">CGM</a>
+  <a href="/pump" id="navPump">Pump</a>
+  <a href="/settings" id="navSettings">Settings</a>
+  <a href="/setup" id="navSetup" hidden>Setup</a>
+</nav>
+<main>
+
+  <section class="card page-home" aria-labelledby="h-overview">
+    <h2 id="h-overview">Simulated</h2>
+    <div class="subbox">
+      <h3>Pump <a class="openLink" href="/pump">open page</a></h3>
+      <div class="big"><span class="val sm" id="ovPumpName">—</span><span class="chip" id="ovPumpState" role="status">—</span></div>
+      <dl>
+        <dt>Model</dt><dd id="ovPumpModel">—</dd>
+        <dt>Paired / base</dt><dd id="ovPumpPaired">—</dd>
+        <dt>Reservoir</dt><dd id="ovPumpRes">—</dd>
+        <dt>Status</dt><dd id="ovPumpNote">—</dd>
+      </dl>
+    </div>
+    <div class="subbox">
+      <h3>CGM <a class="openLink" href="/cgm">open page</a></h3>
+      <div class="big"><span class="val sm" id="ovCgmName">—</span><span class="chip" id="ovCgmState" role="status">—</span></div>
+      <dl>
+        <dt>Last reading</dt><dd id="ovCgmValue">—</dd>
+        <dt>Status</dt><dd id="ovCgmNote">—</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="card page-home" aria-labelledby="h-firmware">
+    <h2 id="h-firmware">Firmware</h2>
+    <dl style="margin-top:0">
+      <dt>Built</dt><dd id="fwBuilt">—</dd>
+      <dt>IDF</dt><dd><code id="fwIdf">—</code></dd>
+      <dt>Target</dt><dd><code id="fwTarget">—</code></dd>
+      <dt>App image</dt><dd id="fwSize">—</dd>
+    </dl>
+    <div class="actions"><button class="primary" id="reboot">Reboot the board</button></div>
+  </section>
+
+{{HOME_COMMS_HTML}}
+
+  <section class="card page-cgm" aria-labelledby="h-cgm-sim">
+    <h2 id="h-cgm-sim">Simulate</h2>
+    <div class="seg" id="cgmSel">
+      <button type="button" data-kind="0">No CGM</button>
+{{CGM_BUTTONS_HTML}}
+    </div>
+    <div class="muted" style="margin-top:10px">One sensor at a time; starting one replaces the current sensor. Made-up readings: use only a test phone that controls no real pump or pod.</div>
+  </section>
+
+  <section class="card page-cgm" aria-labelledby="h-cgm-sensor" id="cgmSensorBox">
+    <h2 id="h-cgm-sensor">Sensor <span class="chip" id="cgmState">—</span></h2>
+    <div class="big">
+      <span class="val" id="cgmGlucose">—</span>
+      <span class="val sm" id="cgmArrow" aria-hidden="true"></span>
+      <span class="unit" id="cgmTrendTxt">mg/dL last reading</span>
+    </div>
+    <dl>
+      <dt>Device</dt><dd id="cgmDevice">—</dd>
+      <dt>Sensor age</dt><dd id="cgmAge">—</dd>
+      <dt>Last reading</dt><dd id="cgmLast">—</dd>
+      <dt>Next reading</dt><dd id="cgmNext">—</dd>
+      <dt>Bluetooth</dt><dd id="cgmLink">—</dd>
+    </dl>
+
+{{CGM_DEXCOM_HTML}}
+{{CGM_AIR_HTML}}
+
+    <div class="subbox">
+      <h3>Sensor state</h3>
+      <div class="row">
+        <div><label for="cgmStateIn">State</label>
+          <select id="cgmStateIn">
+            <option value="0">Automatic (warm-up, then OK, then expired)</option>
+            <option value="2">Warm-up (2)</option>
+            <option value="6">OK (6)</option>
+            <option value="1">Stopped (1)</option>
+            <option value="16">G6: session failed (16)</option>
+            <option value="18">G7: temporary sensor issue (18)</option>
+            <option value="25">G7: sensor failed (25)</option>
+            <option value="24">G7: expired (24)</option>
+          </select></div>
+        <div style="flex:0"><button id="cgmStateSet">Set state</button></div>
+      </div>
+      <div class="actions">
+        <button id="cgmSkip">Skip warm-up</button>
+      </div>
+    </div>
+
+    <div class="subbox">
+      <h3>Debug</h3>
+      <div class="actions">
+        <button id="cgmLossBtn">Simulate signal loss</button>
+{{CGM_DEXCOM_DEBUG_HTML}}
+      </div>
+      <div class="muted" style="margin-top:8px">Signal loss stops advertising: readings are missed and backfilled later.{{CGM_DEXCOM_DEBUG_NOTE_HTML}}</div>
+    </div>
+  </section>
+
+  <section class="card page-cgm" aria-labelledby="h-cgm-source" id="cgmSourceCard">
+    <h2 id="h-cgm-source">How glucose is simulated</h2>
+{{CGM_AIR_REPLAY_NOTE_HTML}}
+    <div class="seg" id="cgmModeSel">
+{{CGM_PERSON_BTN_HTML}}
+      <button type="button" data-mode="fixed">Fixed</button>
+    </div>
+
+{{CGM_PERSON_HTML}}
+
+    <div class="subbox" id="modeFixed" hidden>
+      <h3>Fixed</h3>
+      <div class="row">
+        <div><label for="cgmGlucoseIn">Value (40–400 mg/dL)</label><input type="number" id="cgmGlucoseIn" min="40" max="400" step="1"></div>
+        <div><label for="cgmTrendIn">Trend (mg/dL per minute, −5 to 5)</label><input type="number" id="cgmTrendIn" min="-5" max="5" step="0.1"></div>
+        <div style="flex:0"><button class="primary" id="cgmFixedSet">Apply</button></div>
+      </div>
+      <div class="muted" style="margin-top:8px">A sine wave round this value (60-minute period), its steepest slope the trend: +5 mg/dL/min swings about ±48. The reported trend follows the wave. Trend 0 holds the value flat.</div>
+    </div>
+
+    <div class="muted" style="margin-top:12px">A reading every 5 minutes.</div>
+  </section>
+
+  <div class="muted page-home" id="msg" role="status" aria-live="polite"></div>
+  <div class="muted page-cgm" id="cmsg" role="status" aria-live="polite"></div>
+</main>
+<footer>For development use only — not an Insulet product. The pumps simulate delivery and the CGM makes up its readings; never use either for therapy.</footer>
+<script>
+const $ = id=>document.getElementById(id);
+const setHidden = (id, on)=>{ const e=$(id); if(e) e.hidden = on; };
+const cgmPage = location.pathname === '/cgm' || location.pathname === '/g7';
+if(cgmPage){ document.body.classList.add('cgm-page'); document.title = 'CGM | ESP-Sim'; $('navCgm').classList.add('active'); }
+else { $('navHome').classList.add('active'); }
+
+/* Ask on the page itself, not with confirm(): the captive-portal sheet a phone
+ * opens on joining the board's Wi-Fi shows no pop-ups (iOS answers them Cancel). */
+function sure(q, tell){
+  const b = window.event && window.event.currentTarget;
+  if(!b || !b.tagName) return confirm(q);
+  if(b.dataset.armed){ clearTimeout(+b.dataset.armed); delete b.dataset.armed; b.textContent = b.dataset.label; return true; }
+  b.dataset.label = b.textContent; b.textContent = 'Tap again to confirm';
+  b.dataset.armed = setTimeout(()=>{ delete b.dataset.armed; b.textContent = b.dataset.label; }, 5000);
+  (tell || say)(q); return false;
+}
+function say(t){ const el = cgmPage ? $('cmsg') : $('msg'); if(!el) return; el.textContent=t;
+  if(t) setTimeout(()=>{ if(el.textContent===t) el.textContent=''; }, 4000); }
+
+const PATCH_STATES = {0:'none',1:'idle',2:'filled',3:'priming',4:'primed',5:'ejecting',6:'ejected',
+  32:'active',33:'active (alt)',64:'suspended (low BG)',65:'suspended (low BG)',66:'suspended (auto)',
+  67:'suspended (hourly max)',68:'suspended (daily max)',69:'suspended',70:'paused',96:'occlusion',
+  97:'expired',98:'reservoir empty',99:'patch fault',100:'patch fault 2',101:'base fault',
+  102:'battery empty',103:'no calibration'};
+const PATCH_FAULTS = [96,97,98,99,100,101,102,103];
+const oV = (id,v)=>{ const e=$(id); if(e) e.textContent = v; };
+const oChip = (id,text,cls)=>{ const e=$(id); if(e){ e.textContent=text; e.className='chip '+(cls||''); } };
+
+async function refreshBoard(){
+  try {
+    const s = await (await fetch('/settings/status')).json();
+    setHidden('navSetup', !(s.ap && s.ap.active));
+    setHidden('commsCard', s.pump !== 0);
+    const f = s.firmware || {};
+    oV('fwBuilt', f.built || '—'); oV('fwIdf', f.idf || '—'); oV('fwTarget', f.target || '—');
+    oV('fwSize', f.size ? (Math.round(f.size/1024)+' KB ('+f.size+' bytes)') : '—');
+
+    oV('ovPumpName', s.pumpName || '—');
+    if (s.pump === 0) {
+      const p = await (await fetch('/status')).json();
+      oV('msgSeq', p.msgSeq); oV('cmdSeq', p.cmdSeq); oV('nonceSeq', p.nonceSeq);
+      oV('eapSeq', p.eapAkaSeq); oV('progSeq', p.lastProgSeqNum);
+      oChip('ovPumpState', p.connected ? 'connected' : 'not connected', p.connected ? 'ok' : '');
+      oV('ovPumpModel', (p.podType || 'DASH')+' pod');
+      oV('ovPumpPaired', p.paired ? 'yes, id '+p.id : 'not paired');
+      oV('ovPumpRes', (Math.round(p.reservoir*100)/100)+' U');
+      oV('ovPumpNote', p.fault ? 'fault 0x'+p.fault.toString(16).toUpperCase()
+        : p.progressName+' · '+Math.floor(p.minutesActive/60)+' h '+p.minutesActive%60+' min');
+    } else if (s.pump === 1) {
+      const y = await (await fetch('/ypso')).json();
+      oChip('ovPumpState', y.suspended ? 'suspended' : 'running', y.suspended ? 'warn' : 'ok');
+      oV('ovPumpModel', 'YpsoPump '+(y.firmware || ''));
+      oV('ovPumpPaired', y.connected ? (y.authorized ? 'yes, authorised' : 'connected, not authorised') : 'not connected');
+      oV('ovPumpRes', y.reservoir < 0 ? 'no cartridge' : (y.reservoir/100).toFixed(2)+' U');
+      oV('ovPumpNote', 'reboot '+y.reboot+', read '+y.readCounter+', write '+y.writeCounter);
+    } else if (s.pump === 2) {
+      const m = await (await fetch('/patch')).json();
+      oChip('ovPumpState', m.connected ? 'connected' : 'not connected', m.connected ? 'ok' : '');
+      oV('ovPumpModel', 'Medtrum '+m.model);
+      oV('ovPumpPaired', 'base '+m.serial);
+      oV('ovPumpRes', (Math.round(m.reservoir*100)/100)+' U');
+      oV('ovPumpNote', (PATCH_STATES[m.state] || ('state '+m.state))+(PATCH_FAULTS.indexOf(m.state) >= 0 ? ' (fault)' : ''));
+    } else if (s.pump === 3) {
+      const t = await (await fetch('/tandem')).json();
+      oChip('ovPumpState', t.connected ? 'connected' : 'not connected', t.connected ? 'ok' : '');
+      oV('ovPumpModel', 'Tandem '+(t.name || ''));
+      oV('ovPumpPaired', (t.paired ? 'paired' : 'not paired')+', code '+(t.pairingCode || '—'));
+      oV('ovPumpRes', (Math.round(t.reservoir*10)/10)+' U');
+      oV('ovPumpNote', (t.suspended ? 'suspended' : 'delivering')+(t.alerts && t.alerts.length ? ' · '+t.alerts.length+' alert'+(t.alerts.length === 1 ? '' : 's') : ''));
+    } else if (s.pump === 4) {
+      const d = await (await fetch('/dana')).json();
+      oChip('ovPumpState', d.connected ? 'connected' : 'not connected', d.connected ? 'ok' : '');
+      oV('ovPumpModel', 'Dana-i '+(d.name || ''));
+      oV('ovPumpPaired', 'code '+(d.pairingCode || '—'));
+      oV('ovPumpRes', (Math.round(d.reservoir*100)/100)+' U');
+      const dState = d.alarm != null ? 'alarm '+d.alarm : d.suspended ? 'suspended' : !d.primed ? 'not primed' : 'delivering';
+      oV('ovPumpNote', dState+(d.dailyMaxReached ? ' · daily max' : ''));
+    }
+
+    const c = await (await fetch('/cgm/status')).json();
+    if (!c.kind) {
+      oV('ovCgmName', 'No CGM'); oChip('ovCgmState', 'off');
+      oV('ovCgmValue', '—'); oV('ovCgmNote', 'Nothing is advertising a sensor.');
+    } else {
+      oV('ovCgmName', KINDS[c.kind] || ('kind '+c.kind));
+      oChip('ovCgmState', CGM_STATES[c.state] || ('state '+c.state), c.state===6 ? 'ok' : c.state===2 ? 'warn' : 'bad');
+      const sAir = airSent(c);
+      oV('ovCgmValue', sAir ? sAir.words : (c.last && c.last.glucose ? c.last.glucose : c.glucose)+' mg/dL'+trendText(c.last).short);
+      oV('ovCgmNote', (c.connected ? 'phone connected' : c.advertising ? 'advertising' : 'waiting')
+        +' · '+(c.kind===7 ? 'code '+c.id : 'transmitter '+c.id));
+    }
+  } catch(e) {}
+}
+
+async function reboot(){ try { const r = await fetch('/settings/reboot',{method:'POST'}); if(!r.ok) throw new Error((await r.text()).trim()); say('Rebooting…'); } catch(e){ say('Failed — '+e.message); } }
+$('reboot').onclick = ()=>{ if(sure('Reboot the board? It comes back with the same state.')) reboot(); };
+
+function posixTZ(){
+  const y = new Date().getFullYear(), off = t => -new Date(t).getTimezoneOffset();
+  const jan = off(Date.UTC(y,0,1)), jul = off(Date.UTC(y,6,1)), std = Math.min(jan,jul), dst = Math.max(jan,jul);
+  const fmt = m => { const w = -m, a = Math.abs(w); return (w<0?'-':'')+Math.floor(a/60)+(a%60?':'+String(a%60).padStart(2,'0'):''); };
+  if (std === dst) return 'LST'+fmt(std);
+  const tr = []; let prev = off(Date.UTC(y,0,1));
+  for (let d = 1; d <= 366; d++) {
+    const t = Date.UTC(y,0,1) + d*864e5, o = off(t);
+    if (o !== prev) {
+      let lo = t - 864e5, hi = t;
+      while (hi - lo > 60e3) { const mid = Math.floor((lo+hi)/120e3)*60e3; if (off(mid) === prev) lo = mid; else hi = mid; }
+      tr.push({at:hi, from:prev, to:o}); prev = o;
+    }
+  }
+  const rule = x => { if (!x) return ''; const l = new Date(x.at + x.from*60e3), mo = l.getUTCMonth()+1, day = l.getUTCDate();
+    const dim = new Date(Date.UTC(l.getUTCFullYear(), mo, 0)).getUTCDate(), wk = day+7 > dim ? 5 : Math.ceil(day/7);
+    const s = l.getUTCHours()*60 + l.getUTCMinutes();
+    return 'M'+mo+'.'+wk+'.'+l.getUTCDay()+'/'+Math.floor(s/60)+(s%60?':'+String(s%60).padStart(2,'0'):''); };
+  return 'LST'+fmt(std)+'LDT'+(dst-std !== 60 ? fmt(dst) : '')+','+rule(tr.find(x=>x.to===dst))+','+rule(tr.find(x=>x.to===std));
+}
+(async ()=>{ try {
+  const want = posixTZ(), have = (await (await fetch('/tz')).json()).tz;
+  if (want && have !== want) await fetch('/tz', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({tz:want})});
+} catch(e){} })();
+
+const CGM_STATES = {1:'Stopped',2:'Warm-up',4:'Needs first calibration',5:'Needs second calibration',6:'OK',7:'Needs calibration',16:'Session failed',18:'Temporary issue',24:'Expired',25:'Sensor failed',26:'Session ended'};
+const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air'};
+let cgmEdited = {}, cgmStatus = null, cgmFetched = 0, cgmFetchedAt = 0;
+['cgmGlucoseIn','cgmTrendIn','cgmStateIn','cgmBattery','g6Id','cgmSourceIn','cgmIsfIn','cgmIcrIn','cgmBasalIn',
+ 'airChangesIn','airConnsIn','airPrevIn','airSameIn','airSwIn','airHsIn','airAcceptStartIn','airAcceptTimeIn','airPushIn',
+ 'airGapIn','airCrcIn','airEndIn','airHangUpIn','airBurstIn']
+  .forEach(id=>{ const e=$(id); if(e) e.oninput=()=>cgmEdited[id]=true; });
+
+async function cgmSend(body, done){
+  try {
+    const r = await fetch('/cgm/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const t = await r.text();
+    if(!r.ok) throw new Error(t.trim());
+    showCgm(JSON.parse(t)); say(done);
+  } catch(e){ say('Failed — '+e.message); }
+}
+
+document.querySelectorAll('#cgmSel button').forEach(b=>b.onclick=()=>{
+  const k = +b.dataset.kind;
+  const g6El = $('g6Id');
+  const id = k===6 && g6El ? g6El.value.trim().toUpperCase() : '';
+  const what = k===6 ? (id ? 'a G6 transmitter '+id : 'a new G6 transmitter') : k===7 ? 'a new G7 sensor' : k===10 ? 'a new CareSens Air (simulated)' : 'no CGM';
+  if(k && !sure('Start '+what+'? Use it only with a test phone that controls no real pump or pod.')) return;
+  if(k===10 && typeof airNew==='function'){ airNew(); return; }
+  cgmSend({command:'cgmNew', kind:k, id:id}, k ? 'Started '+what : 'CGM off');
+});
+
+{{CGM_AIR_JS}}
+{{CGM_DEXCOM_JS}}
+
+$('cgmStateSet').onclick = ()=>{ cgmEdited.cgmStateIn=false; cgmSend({command:'cgmState', state:+$('cgmStateIn').value}, 'State set'); };
+$('cgmSkip').onclick = ()=>cgmSend({command:'cgmSkipWarmup'}, 'Warm-up skipped');
+$('cgmLossBtn').onclick = ()=>{ const on=!(cgmStatus&&cgmStatus.signalLoss); cgmSend({command:'cgmSignalLoss', on:on}, on ? 'Signal lost' : 'Signal back'); };
+
+document.querySelectorAll('#cgmModeSel button').forEach(b=>b.onclick=()=>{
+  if(b.dataset.mode==='person' && typeof sendPerson==='function') sendPerson(); else sendFixed('Now a fixed glucose');
+});
+async function sendFixed(done){
+  cgmEdited.cgmGlucoseIn=cgmEdited.cgmTrendIn=false;
+  const src = cgmStatus ? cgmStatus.insulinSource|0 : 0;
+  try {
+    const r = await fetch('/cgm/command',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({command:'cgmPattern', pattern:0, source:src})});
+    if(!r.ok) throw new Error((await r.text()).trim());
+  } catch(e){ say('Failed — '+e.message); return; }
+  cgmSend({command:'cgmGlucose', glucose:Math.round(+$('cgmGlucoseIn').value), trend:Math.round(+$('cgmTrendIn').value*10)}, done);
+}
+{{CGM_PERSON_JS}}
+$('cgmFixedSet').onclick = ()=>sendFixed('Fixed applied');
+
+function modeView(kind){
+  setHidden('modePerson', kind!=='person');
+  setHidden('modeFixed', kind!=='fixed');
+  document.querySelectorAll('#cgmModeSel button').forEach(b=>b.classList.toggle('active', b.dataset.mode===kind));
+}
+
+const ago = s=>{ s=Math.max(0,Math.round(s)); const d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60);
+  return (d? d+' d ':'')+(d||h? h+' h ':'')+m+' min'; };
+const hm = t=>new Date(t*1000).toLocaleTimeString([], {timeStyle:'short'});
+
+function showCgm(c){
+  const now = c.now || Date.now()/1000;
+  const kind = c.kind|0;
+  document.querySelectorAll('#cgmSel button').forEach(b=>b.classList.toggle('active', +b.dataset.kind===kind));
+  setHidden('cgmSensorBox', !kind);
+  setHidden('cgmSourceCard', !kind);
+  if(!kind){ cgmStatus = null; return; }
+  cgmStatus = c; cgmFetched = performance.now(); cgmFetchedAt = Date.now()/1000; cgmCountdown();
+  setHidden('g6Box', kind!==6);
+  setHidden('g7Box', kind!==7);
+  setHidden('airBox', kind!==10);
+  if(kind!==10) setHidden('airReplayNote', true);
+  ['cgmAdv', 'cgmSend', 'cgmDexDebugNote'].forEach(id=>setHidden(id, kind===10));
+  if(kind===10 && c.air && typeof showAir==='function') showAir(c.air, now);
+  if(typeof showDexcom==='function') showDexcom(c);
+  const sent = airSent(c);
+  $('cgmGlucose').textContent = sent ? sent.big : c.last && c.last.glucose ? c.last.glucose : c.glucose;
+  const tt = sent ? {arrow:'', text:sent.text} : trendText(c.last);
+  $('cgmArrow').textContent = tt.arrow; $('cgmTrendTxt').textContent = tt.text;
+  const st = CGM_STATES[c.state] || ('state '+c.state);
+  chip($('cgmState'), st+(c.forcedState?' (set)':''), c.state===6 ? 'ok' : c.state===2 ? 'warn' : 'bad');
+  $('cgmDevice').textContent = kind===6 ? 'Dexcom G6, transmitter '+c.id+' ('+c.name+')' : kind===10 ? 'CareSens Air (simulated), '+c.name+' — raw values only' : 'Dexcom G7, '+c.name;
+  $('cgmAge').textContent = ago(now-(kind===6 ? c.sessionStart||now : c.activated))+(kind===6 && !c.sessionStart ? ' (no session)' : '')
+    +(c.warmupDone>now ? ', warm-up ends in '+ago(c.warmupDone-now) : '');
+  $('cgmLast').textContent = sent ? (c.last ? sent.words+' (from the recording), '+ago(now-c.last.t)+' ago' : 'none')
+    : c.last ? (c.last.glucose ? c.last.glucose+' mg/dL' : 'no glucose')+', '+ago(now-c.last.t)+' ago, '+(c.last.sent ? 'sent' : 'not yet sent') : 'none';
+  $('cgmLink').textContent = kind===10 && c.air ? (c.air.conns ? c.air.conns+' central(s) connected' : c.signalLoss ? 'signal loss: not advertising' : 'advertising') : c.connected ? 'phone connected' : c.signalLoss ? 'signal loss: not advertising' : c.advertising ? 'advertising' : 'waiting for the next reading';
+  if(!cgmEdited.cgmStateIn) $('cgmStateIn').value = String(c.forcedState);
+  $('cgmLossBtn').textContent = c.signalLoss ? 'Stop simulating signal loss' : 'Simulate signal loss';
+  showPerson(c);
+}
+function trendArrow(tenths){
+  if(tenths==null) return ['', 'no trend'];
+  const r = tenths/10;
+  return r >= 3 ? ['⇈','rising quickly'] : r >= 2 ? ['↑','rising'] : r >= 1 ? ['↗','rising slowly']
+    : r > -1 ? ['→','steady'] : r > -2 ? ['↘','falling slowly'] : r > -3 ? ['↓','falling'] : ['⇊','falling quickly'];
+}
+const signed = (n, d)=> (n > 0 ? '+' : n < 0 ? '−' : '±')+Math.abs(n).toFixed(d||0);
+function trendText(l){
+  if(!l || !l.glucose) return {arrow:'', text:'mg/dL last reading', short:''};
+  const [arrow, name] = trendArrow(l.trend);
+  const parts = ['mg/dL last reading'];
+  if(l.trend!=null) parts.push(name+' ('+signed(l.trend/10, 1)+' mg/dL/min)');
+  if(l.delta!=null) parts.push(signed(l.delta)+' since the one before');
+  return {arrow, text: parts.join(' · '), short: (arrow ? ' '+arrow : '')+(l.delta!=null ? ' '+signed(l.delta) : '')};
+}
+function chip(el, text, cls){ el.textContent=text; el.className='chip '+(cls||''); }
+
+function showPerson(c){
+  const kind = (typeof showPersonFields==='function') && (c.pattern===1 || c.pattern==='person') ? 'person' : 'fixed';
+  if(!cgmEdited.cgmGlucoseIn && document.activeElement!==$('cgmGlucoseIn')) $('cgmGlucoseIn').value = c.glucose;
+  if(!cgmEdited.cgmTrendIn && document.activeElement!==$('cgmTrendIn')) $('cgmTrendIn').value = c.trend/10;
+  modeView(kind);
+  if(typeof showPersonFields==='function') showPersonFields(c, kind==='person');
+}
+
+function cgmCountdown(){
+  if(!cgmStatus || !cgmStatus.kind) return;
+  const elapsed = (performance.now() - cgmFetched)/1000;
+  const at = cgmStatus.now || cgmFetchedAt;
+  let s = Math.max(0, Math.round(cgmStatus.nextReading - (at + elapsed)));
+  if(!isFinite(s)){ $('cgmNext').textContent = '—'; return; }
+  $('cgmNext').textContent = Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+}
+setInterval(cgmCountdown, 1000);
+
+async function applyCapabilities(){
+  try {
+    const caps = await (await fetch('/capabilities')).json();
+    const cgms = Array.isArray(caps.cgms) ? caps.cgms : null;
+    if(cgms){
+      const dexOk = cgms.includes('dexcom');
+      const airOk = cgms.includes('caresens-air');
+      document.querySelectorAll('#cgmSel button[data-kind]').forEach(b=>{
+        const k = +b.dataset.kind;
+        if((k===6 || k===7) && !dexOk) b.hidden = true;
+        if(k===10 && !airOk) b.hidden = true;
+      });
+    }
+    if(caps.virtual_person === false){
+      document.querySelectorAll('#cgmModeSel button[data-mode="person"]').forEach(b=>b.hidden = true);
+    }
+  } catch(e){}
+}
+applyCapabilities();
+
+async function refreshCgm(){ try { showCgm(await (await fetch('/cgm/status')).json()); } catch(e){} }
+if(cgmPage){ refreshCgm(); setInterval(refreshCgm, 2000); }
+else { refreshBoard(); setInterval(refreshBoard, 2000); }
+</script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+  <div id="danaPanel" hidden>
+<header>
+  <h1 id="dtitle">Dana-i</h1>
+  <span class="meta" id="dname"></span>
+  <span class="chip" id="dlink" role="status">—</span>
+</header>
+
+  <section class="card" aria-labelledby="dh-status">
+    <h2 id="dh-status">Pump</h2>
+    <div class="big">
+      <span class="val" id="dreservoir">—</span>
+      <span class="unit">U in reservoir</span>
+      <span class="chip" id="dstate">—</span>
+    </div>
+    <dl>
+      <dt>Basal</dt><dd id="dbasal">—</dd>
+      <dt>Temp basal</dt><dd id="dtemp">—</dd>
+      <dt>Extended bolus</dt><dd id="dext">—</dd>
+      <dt>Active bolus</dt><dd id="dbolus">—</dd>
+      <dt>Daily total</dt><dd id="ddaily">—</dd>
+      <dt>Battery</dt><dd id="dbattery">—</dd>
+      <dt>Alarm</dt><dd id="dalarm">—</dd>
+      <dt>Pump clock</dt><dd id="dclock">—</dd>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="dh-pair">
+    <h2 id="dh-pair">Pairing</h2>
+    <div class="big">
+      <span class="val" id="dcode">—</span>
+      <span class="unit">pairing code</span>
+    </div>
+    <dl>
+      <dt>Name</dt><dd id="dnameFull">—</dd>
+    </dl>
+    <div class="muted" style="margin-top:8px">In the app, find the Dana-i by its advertised name and enter the 6-digit Bluetooth passkey when prompted. A paired phone reconnects without pairing again.</div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-refill">
+    <h2 id="dh-refill">Refill and prime</h2>
+    <div class="row">
+      <div><label for="drefillIn">Refill reservoir (0–300 U)</label><input type="number" id="drefillIn" min="0" max="300" step="1" value="300"></div>
+      <div style="flex:0"><button class="primary" id="drefillBtn">Refill</button></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="dprimeTubeIn">Tube prime (0–20 U)</label><input type="number" id="dprimeTubeIn" min="0" max="20" step="0.5" value="5"></div>
+      <div style="flex:0"><button id="dprimeTubeBtn">Prime tube</button></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="dprimeCanIn">Cannula prime (0–20 U)</label><input type="number" id="dprimeCanIn" min="0" max="20" step="0.1" value="0.3"></div>
+      <div style="flex:0"><button id="dprimeCanBtn">Prime cannula</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">Refilling stops delivery until the tube is primed with at least 4 U.</div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-body">
+    <h2 id="dh-body">Reservoir and battery</h2>
+    <div class="row">
+      <div><label for="dresIn">Reservoir (0–300 U)</label><input type="number" id="dresIn" min="0" max="300" step="0.1"></div>
+      <div style="flex:0"><button class="primary" id="dresSet">Set</button></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="dbatIn">Battery (0–100 %)</label><input type="number" id="dbatIn" min="0" max="100" step="1"></div>
+      <div style="flex:0"><button class="primary" id="dbatSet">Set</button></div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-alarms">
+    <h2 id="dh-alarms">Suspend and alarms</h2>
+    <div class="actions" style="margin-top:0">
+      <button id="dsuspend">Suspend</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="dalarmIn">Alarm</label><select id="dalarmIn">
+        <option value="1">1 — Battery empty</option>
+        <option value="2">2 — Pump error</option>
+        <option value="3">3 — Occlusion</option>
+        <option value="4">4 — Low battery</option>
+        <option value="5">5 — Shutdown</option>
+        <option value="6">6 — Basal compare</option>
+        <option value="8">8 — Low reservoir</option>
+        <option value="9">9 — Empty reservoir</option>
+        <option value="10">10 — Check shaft</option>
+        <option value="11">11 — Basal max</option>
+        <option value="12">12 — Daily max</option>
+      </select></div>
+      <div style="flex:0;display:flex;gap:8px;white-space:nowrap">
+        <button class="danger" id="dalarmRaise">Raise alarm</button>
+        <button id="dalarmClear">Clear alarm</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-clock">
+    <h2 id="dh-clock">Pump clock desync</h2>
+    <div class="big">
+      <span class="chip" id="dclockChip">—</span>
+      <span class="unit" id="dclockDelta"></span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="ddesyncMin">Desync amount (1–20 min)</label><input type="number" id="ddesyncMin" min="1" max="20" step="1" value="5"></div>
+      <div style="flex:0;display:flex;gap:8px;white-space:nowrap;flex-wrap:wrap">
+        <button id="ddesyncBehind">Desync behind (−)</button>
+        <button id="ddesyncAhead">Desync ahead (+)</button>
+        <button class="primary" id="ddesyncSync">Sync clock</button>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:8px">Shifts the simulated pump clock behind or ahead of board time without recording a time-change event. Returns to 0 when the app syncs time over Bluetooth.</div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-limits">
+    <h2 id="dh-limits">Limits</h2>
+    <div class="row">
+      <div><label for="dmaxBolusIn">Max bolus (0–80 U)</label><input type="number" id="dmaxBolusIn" min="0" max="80" step="0.5"></div>
+      <div><label for="dmaxDailyIn">Max daily (0–300 U)</label><input type="number" id="dmaxDailyIn" min="0" max="300" step="1"></div>
+      <div><label for="dmaxBasalIn">Max basal (0–30 U/h)</label><input type="number" id="dmaxBasalIn" min="0" max="30" step="0.1"></div>
+      <div style="flex:0"><button class="primary" id="dlimitsSet">Set limits</button></div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dh-forget">
+    <h2 id="dh-forget">Forget and start over</h2>
+    <div class="actions" style="margin-top:0">
+      <button id="dbonds">Forget Bluetooth bonds</button>
+      <button class="danger" id="dreset">Reset pump</button>
+      <button class="danger" id="dnew">New Dana-i</button>
+    </div>
+    <div class="muted" style="margin-top:8px">Forgetting Bluetooth bonds makes the phone pair again with the same pump. Resetting keeps the advertised name and pairing code. A new Dana-i generates a new name, uses the configured pairing code (or a random one if unset), and restarts the board.</div>
+  </section>
+
+  <div class="muted" id="dmsg" role="status" aria-live="polite"></div>
+
+  </div>

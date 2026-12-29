@@ -416,6 +416,23 @@ impl DanaPump {
         self.battery = percent.min(100);
     }
 
+    pub fn clock_offset_ms(&self) -> i64 {
+        self.clock_offset_ms
+    }
+
+    pub fn pump_time_secs(&self) -> i64 {
+        self.secs()
+    }
+
+    /// Shift the simulated pump clock relative to the caller's clock without
+    /// recording a time-change event (models unannounced RTC drift).
+    pub fn set_clock_offset_ms(&mut self, offset_ms: i64) {
+        self.clock_offset_ms = offset_ms;
+        self.day = self
+            .local_ms(self.pump_ms(self.last_ms))
+            .div_euclid(86_400_000);
+    }
+
     /// Put an alarm on the screen. Delivery of a bolus ends, a connected app
     /// gets the message, and no new connection is accepted until it is cleared.
     pub fn raise_alarm(&mut self, code: u8) {

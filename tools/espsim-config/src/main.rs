@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Result};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use espsim_core::capabilities::Chip;
 
 use crate::budget::BudgetStatus;
-use crate::config::{MedtrumModel, SimConfig, DEFAULT_CONFIG_PATH};
+use crate::config::{DanaProfile, MedtrumModel, SimConfig, DEFAULT_CONFIG_PATH};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ChipArg {
@@ -50,6 +50,25 @@ impl From<ModelArg> for MedtrumModel {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DanaProfileArg {
+    A,
+    B,
+    C,
+    D,
+}
+
+impl From<DanaProfileArg> for DanaProfile {
+    fn from(v: DanaProfileArg) -> Self {
+        match v {
+            DanaProfileArg::A => DanaProfile::A,
+            DanaProfileArg::B => DanaProfile::B,
+            DanaProfileArg::C => DanaProfile::C,
+            DanaProfileArg::D => DanaProfile::D,
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "espsim-config",
@@ -60,6 +79,55 @@ struct Cli {
     command: Option<Commands>,
 }
 
+#[derive(Debug, Args)]
+struct ConfigureArgs {
+    #[arg(long, value_enum)]
+    chip: ChipArg,
+    /// Comma-separated pumps: dash,o5,ypso,medtrum,tandem,dana (or none)
+    #[arg(long, default_value = "")]
+    pumps: String,
+    /// Comma-separated CGMs: dexcom,person,air (or none)
+    #[arg(long, default_value = "")]
+    cgms: String,
+    #[arg(long)]
+    air_replay: Option<PathBuf>,
+    #[arg(long)]
+    display: Option<bool>,
+    #[arg(long, default_value_t = true)]
+    usb_control: bool,
+    #[arg(long)]
+    tz: Option<String>,
+    #[arg(long)]
+    ap_ssid_prefix: Option<String>,
+    #[arg(long)]
+    ap_password: Option<String>,
+    #[arg(long)]
+    wifi_join_timeout: Option<u16>,
+    #[arg(long)]
+    log_kb: Option<u16>,
+    #[arg(long)]
+    tandem_history: Option<u16>,
+    #[arg(long, value_enum)]
+    medtrum_model: Option<ModelArg>,
+    /// Default Dana-i serial (AAA00000AA, or empty for random)
+    #[arg(long)]
+    dana_serial: Option<String>,
+    /// Default Dana-i 6-digit pairing code (default 123456, or empty for random)
+    #[arg(long)]
+    dana_pairing_code: Option<String>,
+    /// Default Dana-i reservoir fill level in units (0..=300)
+    #[arg(long)]
+    dana_reservoir: Option<u16>,
+    /// Default Dana-i active basal profile (a, b, c, d)
+    #[arg(long, value_enum)]
+    dana_basal_profile: Option<DanaProfileArg>,
+    /// Default Dana-i basal rate(s) in U/h (1 flat value or 24 comma-separated values)
+    #[arg(long)]
+    dana_basal_rates: Option<String>,
+    #[arg(short, long, default_value = DEFAULT_CONFIG_PATH)]
+    output: PathBuf,
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Launch the interactive terminal configurator (default when no subcommand is given)
@@ -68,38 +136,7 @@ enum Commands {
         path: PathBuf,
     },
     /// Generate an espsim.toml non-interactively
-    Configure {
-        #[arg(long, value_enum)]
-        chip: ChipArg,
-        /// Comma-separated pumps: dash,o5,ypso,medtrum,tandem,dana (or none)
-        #[arg(long, default_value = "")]
-        pumps: String,
-        /// Comma-separated CGMs: dexcom,person,air (or none)
-        #[arg(long, default_value = "")]
-        cgms: String,
-        #[arg(long)]
-        air_replay: Option<PathBuf>,
-        #[arg(long)]
-        display: Option<bool>,
-        #[arg(long, default_value_t = true)]
-        usb_control: bool,
-        #[arg(long)]
-        tz: Option<String>,
-        #[arg(long)]
-        ap_ssid_prefix: Option<String>,
-        #[arg(long)]
-        ap_password: Option<String>,
-        #[arg(long)]
-        wifi_join_timeout: Option<u16>,
-        #[arg(long)]
-        log_kb: Option<u16>,
-        #[arg(long)]
-        tandem_history: Option<u16>,
-        #[arg(long, value_enum)]
-        medtrum_model: Option<ModelArg>,
-        #[arg(short, long, default_value = DEFAULT_CONFIG_PATH)]
-        output: PathBuf,
-    },
+    Configure(Box<ConfigureArgs>),
     /// Validate an espsim.toml and print flash/RAM budget estimates
     Validate {
         #[arg(default_value = DEFAULT_CONFIG_PATH)]
@@ -178,22 +215,28 @@ fn main() -> Result<()> {
             tui::run(load_or_default(&path)?, &path)
         }
         Some(Commands::Tui { path }) => tui::run(load_or_default(&path)?, &path),
-        Some(Commands::Configure {
-            chip,
-            pumps,
-            cgms,
-            air_replay,
-            display,
-            usb_control,
-            tz,
-            ap_ssid_prefix,
-            ap_password,
-            wifi_join_timeout,
-            log_kb,
-            tandem_history,
-            medtrum_model,
-            output,
-        }) => {
+        Some(Commands::Configure(args)) => {
+            let ConfigureArgs {
+                chip,
+                pumps,
+                cgms,
+                air_replay,
+                display,
+                usb_control,
+                tz,
+                ap_ssid_prefix,
+                ap_password,
+                wifi_join_timeout,
+                log_kb,
+                tandem_history,
+                medtrum_model,
+                dana_serial,
+                dana_pairing_code,
+                dana_reservoir,
+                dana_basal_profile,
+                dana_basal_rates,
+                output,
+            } = *args;
             let chip: Chip = chip.into();
             let mut cfg = SimConfig::for_chip(chip);
             cfg.pumps = config::PumpsConfig::none();
@@ -257,6 +300,21 @@ fn main() -> Result<()> {
             }
             if let Some(m) = medtrum_model {
                 cfg.board.medtrum_default_model = m.into();
+            }
+            if let Some(s) = dana_serial {
+                cfg.board.dana_serial = s.trim().to_ascii_uppercase();
+            }
+            if let Some(code) = dana_pairing_code {
+                cfg.board.dana_pairing_code = code.trim().to_string();
+            }
+            if let Some(u) = dana_reservoir {
+                cfg.board.dana_reservoir_u = u;
+            }
+            if let Some(p) = dana_basal_profile {
+                cfg.board.dana_basal_profile = p.into();
+            }
+            if let Some(rates) = dana_basal_rates {
+                cfg.board.dana_basal_rates = rates.trim().to_string();
             }
             let (errors, warnings) = cfg.validate();
             for w in &warnings {
@@ -580,8 +638,65 @@ mod tests {
             .join("\n");
         let legacy_decoded: SimConfig = toml::from_str(&legacy_toml).unwrap();
         assert!(!legacy_decoded.pumps.dana);
+        assert_eq!(legacy_decoded.board.dana_serial, "");
+        assert_eq!(legacy_decoded.board.dana_pairing_code, "123456");
+        assert_eq!(legacy_decoded.board.dana_reservoir_u, 300);
+        assert_eq!(legacy_decoded.board.dana_basal_profile, DanaProfile::A);
+        assert_eq!(legacy_decoded.board.dana_basal_rates, "0.50");
         assert!(SimConfig::presets()
             .iter()
             .any(|(name, _)| *name == "Dana-i + Dexcom (C3)"));
+    }
+
+    #[test]
+    fn dana_board_options_validate_and_emit_env() {
+        let mut cfg = SimConfig::preset_dana_dexcom_c3();
+        assert!(cfg.validate().0.is_empty());
+
+        cfg.board.dana_serial = "sim12345ab".into();
+        cfg.board.dana_pairing_code = "654321".into();
+        cfg.board.dana_reservoir_u = 200;
+        cfg.board.dana_basal_profile = DanaProfile::C;
+        cfg.board.dana_basal_rates = "0.75".into();
+        assert!(cfg.validate().0.is_empty());
+
+        let plan = codegen::build_plan(&cfg);
+        assert_eq!(
+            plan.env.get("ESPSIM_DANA_SERIAL").map(String::as_str),
+            Some("SIM12345AB")
+        );
+        assert_eq!(
+            plan.env.get("ESPSIM_DANA_PAIRING_CODE").map(String::as_str),
+            Some("654321")
+        );
+        assert_eq!(
+            plan.env.get("ESPSIM_DANA_RESERVOIR_U").map(String::as_str),
+            Some("200")
+        );
+        assert_eq!(
+            plan.env
+                .get("ESPSIM_DANA_BASAL_PROFILE")
+                .map(String::as_str),
+            Some("C")
+        );
+        assert_eq!(
+            plan.env.get("ESPSIM_DANA_BASAL_RATES").map(String::as_str),
+            Some("0.75")
+        );
+
+        // 24-hour schedule is accepted.
+        cfg.board.dana_basal_rates = (0..24).map(|_| "0.5").collect::<Vec<_>>().join(",");
+        assert!(cfg.validate().0.is_empty());
+
+        // Invalid values are caught.
+        cfg.board.dana_serial = "BAD".into();
+        cfg.board.dana_pairing_code = "12ab56".into();
+        cfg.board.dana_reservoir_u = 350;
+        cfg.board.dana_basal_rates = "0.5,0.6".into();
+        let (errs, _) = cfg.validate();
+        assert!(errs.iter().any(|e| e.contains("dana_serial")));
+        assert!(errs.iter().any(|e| e.contains("dana_pairing_code")));
+        assert!(errs.iter().any(|e| e.contains("dana_reservoir_u")));
+        assert!(errs.iter().any(|e| e.contains("dana_basal_rates")));
     }
 }

@@ -1,0 +1,102 @@
+  <div id="podPanel" hidden>
+<header>
+  <h1 id="ptitle">DASH pod</h1>
+  <span class="meta" id="ppodid"></span>
+  <span class="chip" id="plink" role="status">—</span>
+</header>
+
+  <section class="card" aria-labelledby="ph-status">
+    <h2 id="ph-status">Pod</h2>
+    <div class="big">
+      <span class="val" id="preservoir">—</span>
+      <span class="unit" id="preservoirUnit">U in reservoir</span>
+      <span class="chip" id="pprogress">—</span>
+    </div>
+    <dl>
+      <dt>Delivered</dt><dd id="pdelivered">—</dd>
+      <dt>Pod age</dt><dd id="page">—</dd>
+      <dt>Basal</dt><dd id="pbasal">—</dd>
+      <dt>Temp basal</dt><dd id="ptemp">—</dd>
+      <dt>Bolus</dt><dd id="pbolus">—</dd>
+      <dt>Alerts</dt><dd id="palertsNow">—</dd>
+      <dt>Fault</dt><dd id="pfaultNow">—</dd>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="ph-res">
+    <h2 id="ph-res">Reservoir</h2>
+    <div class="row">
+      <div><label for="presIn">Units in the reservoir (0–200)</label><input type="number" id="presIn" min="0" max="200" step="0.05"></div>
+      <div style="flex:0"><button class="primary" id="presSet">Set</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">The pod reports the level only below 50 U; above that it reports “50+ U”.</div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-age">
+    <h2 id="ph-age">Pod age</h2>
+    <div class="row">
+      <div><label for="pageIn">Hours since activation</label><input type="number" id="pageIn" min="0" max="100" step="0.25"></div>
+      <div style="flex:0"><button class="primary" id="pageSet">Set</button></div>
+    </div>
+    <div class="actions">
+      <span class="muted">Jump to:</span>
+      <button data-hours="71.5">71.5 h</button>
+      <button data-hours="72">72 h (expires)</button>
+      <button data-hours="79">79 h</button>
+      <button data-hours="80">80 h (shuts down)</button>
+    </div>
+    <div class="muted" style="margin-top:8px">At 80 hours the pod faults with 0x1C at the next command.</div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-alerts">
+    <h2 id="ph-alerts">Active alerts</h2>
+    <div class="checks" id="palertChecks"></div>
+    <div class="actions"><button class="primary" id="palertsSet">Set alerts</button></div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-fault">
+    <h2 id="ph-fault">Fault</h2>
+    <label for="pfaultIn">Fault code</label>
+    <select id="pfaultIn"></select>
+    <div class="actions">
+      <button class="danger" id="pfaultSet">Trigger fault</button>
+      <button id="pfaultClear">Clear fault</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-crash">
+    <h2 id="ph-crash">Unacknowledged command</h2>
+    <div class="actions" style="margin-top:0">
+      <button class="danger" id="pcrashBefore">Crash before processing next command</button>
+      <button class="danger" id="pcrashAfter">Crash after processing next command</button>
+    </div>
+    <div class="muted" style="margin-top:8px" id="pcrashNote">The ESP32 reboots at the next command that changes delivery, leaving the phone without a response, then comes back as the same pod. Watch how the app recovers.</div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-type">
+    <h2 id="ph-type">Pod type</h2>
+    <div id="ptypeNow">This is a pod.</div>
+    <div class="actions"><button class="danger" id="ptypeSet" disabled>Switch</button></div>
+    <div class="muted" style="margin-top:8px">A new board starts as an Omnipod 5. Switching forgets the current pod and starts a new, unpaired one of the other type: discard the current pod in the app first. Omnipod 5 pairs with apps whose OmnipodKit supports it, such as Loop 3.14.7 and Trio 1.0 or later.</div>
+  </section>
+
+  <section class="card" aria-labelledby="ph-newpod">
+    <h2 id="ph-newpod">New pod</h2>
+    <div class="actions" style="margin-top:0"><button class="danger" id="pnewPod">Forget this pod and start a new one</button></div>
+    <div class="muted" style="margin-top:8px">Clears pairing and delivery: the next phone pairs it as a fresh pod. Deactivating the pod from the app does the same.</div>
+  </section>
+
+
+  <section class="card" aria-labelledby="ph-comms">
+    <h2 id="ph-comms">Comms</h2>
+    <table><tbody>
+      <tr><th scope="row">Message sequence</th><td id="pmsgSeq">—</td></tr>
+      <tr><th scope="row">Command sequence</th><td id="pcmdSeq">—</td></tr>
+      <tr><th scope="row">Nonce sequence</th><td id="pnonceSeq">—</td></tr>
+      <tr><th scope="row">EAP-AKA sequence</th><td id="peapSeq">—</td></tr>
+      <tr><th scope="row">Last programming sequence</th><td id="pprogSeq">—</td></tr>
+    </tbody></table>
+  </section>
+  <div class="muted" id="pmsg" role="status" aria-live="polite"></div>
+
+  </div>

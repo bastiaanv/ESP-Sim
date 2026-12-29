@@ -1,0 +1,27 @@
+<div class="subbox" id="g6Box" hidden>
+      <h3>G6 transmitter</h3>
+      <div class="row">
+        <div><label for="g6Id">Pairing code (transmitter ID, blank: random)</label><input id="g6Id" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="81AB7Q"></div>
+        <div style="flex:0"><button class="primary" id="g6New">Start a new G6 transmitter</button></div>
+      </div>
+      <div class="muted" style="margin-top:8px">Enter this code in the app: the G6 is found by its transmitter ID. A new code pairs a fresh transmitter.</div>
+      <div class="actions" style="margin-top:10px">
+        <label style="display:flex;gap:8px;align-items:center;margin:0;font-size:14px;color:var(--fg)"><input type="checkbox" id="cgmAnubis"> Anubis (180 days instead of 90, 50-minute warm-up instead of 2 hours)</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div><label for="cgmBattery">Battery</label>
+          <select id="cgmBattery"><option value="0">Normal (3.16 / 3.03 V)</option><option value="1">Low (3.00 / 2.75 V)</option><option value="2">Very low (2.90 / 2.70 V)</option></select></div>
+        <div style="flex:0"><button id="cgmBatterySet">Set battery</button></div>
+      </div>
+      <div style="margin-top:12px">Sensor code <strong id="g6Code" style="font-size:20px;letter-spacing:2px;font-variant-numeric:tabular-nums">—</strong> <span class="muted" id="g6CodeUse"></span></div>
+      <div class="muted" style="margin-top:4px">Printed on a real G6 sensor: type it in the app when it starts the sensor. Started with a code, the sensor needs no calibrations. Started without one (no code), it asks for two finger-stick calibrations after warm-up, then one a day. Each new sensor (after the app stops one) has a new code.</div>
+    </div>
+
+    <div class="subbox" id="g7Box" hidden>
+      <h3>G7 sensor</h3>
+      <div class="row">
+        <div><label>Pairing</label><div class="muted" id="g7Pair" style="font-size:14px;color:var(--fg)">—</div></div>
+        <div style="flex:0"><button class="primary" id="g7New">Start a new G7 sensor</button></div>
+      </div>
+      <div class="muted" style="margin-top:8px">The G7 carries its pairing code in the advertisement; the app finds it (DXCM…) by itself, no code to type. Starting a new sensor makes a new one with a new code.</div>
+    </div>

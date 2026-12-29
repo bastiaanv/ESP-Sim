@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>Pump | ESP-Sim</title>
+<style>
+{{BASE_CSS}}
+  header { padding:16px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:4px 20px; align-items:baseline; }
+  header h1 { font-size:18px; margin:0; }
+  header .meta { color:var(--mut); font-size:13px; }
+  .checks { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:6px 16px; }
+  .checks label { display:flex; gap:8px; align-items:center; margin:0; font-size:14px; color:var(--fg); }
+  .toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:20; max-width:min(92vw,640px);
+           background:var(--accent); color:#0b0d10; font-weight:600; padding:11px 18px; border-radius:9px;
+           box-shadow:0 6px 24px rgba(0,0,0,.45); opacity:0; pointer-events:none; transition:opacity .12s; }
+  .toast.show { opacity:1; }
+  .toast.bad { background:var(--bad); color:#fff; }
+  #podPanel, #ypsoPanel, #medtrumPanel, #tandemPanel, #danaPanel { display:grid; gap:16px; }
+{{PUMP_EXTRA_CSS}}
+</style>
+</head>
+<body>
+<div class="toast" id="toast" role="status" aria-live="assertive"></div>
+<nav>
+  <span class="brand"><img src="/favicon.svg" alt="">ESP-Sim</span>
+  <a href="/">Home</a>
+  <a href="/cgm">CGM</a>
+  <a class="active" href="/pump">Pump</a>
+  <a href="/settings">Settings</a>
+</nav>
+<main>
+  <div class="card">
+    <h2>Simulate</h2>
+    <div class="seg" id="pumpSel">
+{{PUMP_BUTTONS_HTML}}
+    </div>
+{{YPSO_FWBOX_HTML}}
+    <div class="muted" style="margin-top:10px">One pump at a time; the board restarts to switch. Switching between DASH and Omnipod 5 forgets the pod. Changing only the YpsoPump firmware keeps the same pump (key, serial, history) unless "as a new YpsoPump" is ticked. Off is not simulated: the board always runs one of these pumps.</div>
+  </div>
+{{PUMP_PANELS_HTML}}
+</main>
+<footer>For development use only — test equipment. Simulated pumps deliver nothing; never use them for therapy.</footer>
+<script>
+  (function(){
+    const $ = id => document.getElementById(id);
+    const setHidden = (id, on) => { const e = $(id); if (e) e.hidden = on; };
+    let toastTimer = 0;
+    const toast = (t, bad) => {
+      const el = $('toast');
+      el.textContent = t;
+      el.className = 'toast show' + (bad ? ' bad' : '');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = 'toast'; }, bad ? 6000 : 5000);
+    };
+    function sure(q, tell){
+      const b = window.event && window.event.currentTarget;
+      if(!b || !b.tagName) return confirm(q);
+      if(b.dataset.armed){ clearTimeout(+b.dataset.armed); delete b.dataset.armed; b.textContent = b.dataset.label; return true; }
+      b.dataset.label = b.textContent; b.textContent = 'Tap again to confirm';
+      b.dataset.armed = setTimeout(()=>{ delete b.dataset.armed; b.textContent = b.dataset.label; }, 5000);
+      (tell || toast)(q); return false;
+    }
+    const BODY = {
+      'pod-dash': {command:'pumpSelect', pump:0, podType:0},
+      'pod-o5': {command:'pumpSelect', pump:0, podType:1},
+      'medtrum': {command:'pumpSelect', pump:2},
+      'tandem': {command:'pumpSelect', pump:3},
+      'dana': {command:'pumpSelect', pump:4}
+    };
+    const fwApply = $('fwApply');
+    if (fwApply) {
+      fwApply.onclick = async () => {
+        const fresh = $('fwFresh');
+        if (fresh && fresh.checked && !sure('Make a new YpsoPump? The phone must forget the old one and pair again.', t => toast(t))) return;
+        const btn = $('pumpSel').querySelector('[data-pump="ypso"]');
+        if (btn) btn.onclick();
+      };
+    }
+    document.querySelectorAll('#pumpSel button').forEach(b => b.onclick = async () => {
+      const p = b.dataset.pump;
+      const fwIn = $('fwIn'), fwFresh = $('fwFresh');
+      const body = p === 'ypso'
+        ? {command:'pumpSelect', pump:1, fw: fwIn ? +fwIn.value : 0, fresh: !!(fwFresh && fwFresh.checked)}
+        : BODY[p];
+      toast('Restarting as ' + b.textContent.trim() + '…');
+      try {
+        const r = await fetch('/settings/pump', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+        if (!r.ok) throw new Error((await r.text()).trim());
+        setTimeout(select, 4000);
+      } catch (e) {
+        toast('Failed — ' + e.message, true);
+      }
+    });
+    let fwPicked = false;
+    const fwIn = $('fwIn');
+    if (fwIn) fwIn.onchange = () => { fwPicked = true; };
+    async function select(){
+      let s; try { s = await (await fetch('/settings/status')).json(); }
+      catch(e){ setTimeout(select, 2000); return; }
+      let p = 'pod-o5';
+      if (s.pump === 1) p = 'ypso';
+      else if (s.pump === 2) p = 'medtrum';
+      else if (s.pump === 3) p = 'tandem';
+      else if (s.pump === 4) p = 'dana';
+      else if (s.pump === 0) {
+        try {
+          const pod = await (await fetch('/status')).json();
+          p = pod.podType === 'Omnipod 5' ? 'pod-o5' : 'pod-dash';
+        } catch (e) {}
+      }
+      document.querySelectorAll('#pumpSel button').forEach(b => b.classList.toggle('active', b.dataset.pump === p));
+      setHidden('fwBox', p !== 'ypso');
+      if (p === 'ypso' && !fwPicked && fwIn) {
+        try { const y = await (await fetch('/ypso')).json(); if (y.fw != null) fwIn.value = String(y.fw); } catch (e) {}
+      }
+      setHidden('podPanel', !(p === 'pod-dash' || p === 'pod-o5'));
+      setHidden('ypsoPanel', p !== 'ypso');
+      setHidden('medtrumPanel', p !== 'medtrum');
+      setHidden('tandemPanel', p !== 'tandem');
+      setHidden('danaPanel', p !== 'dana');
+    }
+    async function applyCapabilities(){
+      try {
+        const caps = await (await fetch('/capabilities')).json();
+        const pumps = Array.isArray(caps.pumps) ? caps.pumps : null;
+        if(pumps){
+          const map = {'pod-dash':'dash', 'pod-o5':'omnipod5', 'ypso':'ypsopump', 'medtrum':'medtrum', 'tandem':'tandem', 'dana':'dana'};
+          document.querySelectorAll('#pumpSel button[data-pump]').forEach(b=>{
+            const key = map[b.dataset.pump];
+            if(key && !pumps.includes(key)) b.hidden = true;
+          });
+        }
+      } catch(e){}
+    }
+    applyCapabilities();
+    select();
+  })();
+</script>
+{{PUMP_SCRIPTS_JS}}
+</body>
+</html>

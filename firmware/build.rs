@@ -13,21 +13,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
+mod web_build;
+
 fn emit_env(key: &str, default: &str) {
     println!("cargo:rerun-if-env-changed={key}");
     let val = env::var(key).unwrap_or_else(|_| default.to_string());
     println!("cargo:rustc-env={key}={val}");
 }
 
-fn gzip_html(src: &Path, dst: &Path) {
-    println!("cargo:rerun-if-changed={}", src.display());
-    let raw = fs::read(src).unwrap_or_else(|e| panic!("failed to read {}: {e}", src.display()));
+fn gzip_bytes(raw: &[u8], dst: &Path) {
     let mut enc = GzEncoder::new(Vec::new(), Compression::best());
-    enc.write_all(&raw)
-        .unwrap_or_else(|e| panic!("gzip write failed for {}: {e}", src.display()));
+    enc.write_all(raw)
+        .unwrap_or_else(|e| panic!("gzip write failed for {}: {e}", dst.display()));
     let gz = enc
         .finish()
-        .unwrap_or_else(|e| panic!("gzip finish failed for {}: {e}", src.display()));
+        .unwrap_or_else(|e| panic!("gzip finish failed for {}: {e}", dst.display()));
     fs::write(dst, gz).unwrap_or_else(|e| panic!("failed to write {}: {e}", dst.display()));
 }
 
@@ -45,6 +45,11 @@ fn main() {
     emit_env("ESPSIM_LOG_KB", if is_c3 { "16" } else { "32" });
     emit_env("ESPSIM_TANDEM_HISTORY", if is_c3 { "256" } else { "1024" });
     emit_env("ESPSIM_MEDTRUM_MODEL", "200U");
+    emit_env("ESPSIM_DANA_SERIAL", "");
+    emit_env("ESPSIM_DANA_PAIRING_CODE", "123456");
+    emit_env("ESPSIM_DANA_RESERVOIR_U", "300");
+    emit_env("ESPSIM_DANA_BASAL_PROFILE", "A");
+    emit_env("ESPSIM_DANA_BASAL_RATES", "0.50");
     emit_env("ESPSIM_DISPLAY_SDA", "5");
     emit_env("ESPSIM_DISPLAY_SCL", "6");
 
@@ -55,11 +60,13 @@ fn main() {
     println!("cargo:rustc-env=ESPSIM_BUILD_EPOCH={build_epoch}");
 
     let web_dir = manifest_dir.join("web");
+    for src in web_build::source_files(&web_dir) {
+        println!("cargo:rerun-if-changed={}", src.display());
+    }
+    let web_features = web_build::WebFeatures::from_cargo_env();
     for page in ["panel", "pump", "settings", "setup"] {
-        gzip_html(
-            &web_dir.join(format!("{page}.html")),
-            &out_dir.join(format!("{page}.html.gz")),
-        );
+        let html = web_build::assemble_page(&web_dir, page, &web_features);
+        gzip_bytes(html.as_bytes(), &out_dir.join(format!("{page}.html.gz")));
     }
     println!(
         "cargo:rerun-if-changed={}",

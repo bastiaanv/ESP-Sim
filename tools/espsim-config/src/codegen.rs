@@ -92,6 +92,26 @@ pub fn build_plan(cfg: &SimConfig) -> BuildPlan {
         "ESPSIM_MEDTRUM_MODEL".into(),
         cfg.board.medtrum_default_model.as_str().into(),
     );
+    env.insert(
+        "ESPSIM_DANA_SERIAL".into(),
+        cfg.board.dana_serial.trim().to_ascii_uppercase(),
+    );
+    env.insert(
+        "ESPSIM_DANA_PAIRING_CODE".into(),
+        cfg.board.dana_pairing_code.trim().into(),
+    );
+    env.insert(
+        "ESPSIM_DANA_RESERVOIR_U".into(),
+        cfg.board.dana_reservoir_u.to_string(),
+    );
+    env.insert(
+        "ESPSIM_DANA_BASAL_PROFILE".into(),
+        cfg.board.dana_basal_profile.as_str().into(),
+    );
+    env.insert(
+        "ESPSIM_DANA_BASAL_RATES".into(),
+        cfg.board.dana_basal_rates.trim().into(),
+    );
     if cfg.features.display {
         env.insert(
             "ESPSIM_DISPLAY_SDA".into(),

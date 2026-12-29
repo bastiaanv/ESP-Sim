@@ -1,0 +1,62 @@
+  <div id="ypsoPanel" hidden>
+<header>
+  <h1 id="ypTitle">YpsoPump</h1>
+  <span class="meta" id="ypName"></span>
+  <span class="chip" id="ypLink" role="status">—</span>
+</header>
+
+  <section class="card" aria-labelledby="yh-status">
+    <h2 id="yh-status">Pump</h2>
+    <div id="ypPassBox" hidden style="margin-bottom:12px;padding:12px;border-radius:10px;border:2px solid var(--accent, #2a6)">
+      <div class="muted">The phone is pairing: type this passkey on the phone</div>
+      <div style="font-size:40px;font-weight:700;letter-spacing:6px;font-variant-numeric:tabular-nums" id="ypPasskey">—</div>
+    </div>
+    <div class="big">
+      <span class="val" id="ypRes">—</span>
+      <span class="unit">U in reservoir</span>
+      <span class="chip" id="ypState">—</span>
+    </div>
+    <dl>
+      <dt>Firmware</dt><dd id="ypFw">—</dd>
+      <dt>Phone</dt><dd id="ypPhone">—</dd>
+      <dt>Basal now</dt><dd id="ypBasal">—</dd>
+      <dt>Temp basal</dt><dd id="ypTbr">—</dd>
+      <dt>Bolus</dt><dd id="ypBolus">—</dd>
+      <dt>Extended bolus</dt><dd id="ypExt">—</dd>
+      <dt>Counters</dt><dd id="ypCounters">—</dd>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="yh-set">
+    <h2 id="yh-set">Set</h2>
+    <div class="row">
+      <div><label for="ypResIn">Reservoir (U; blank: no cartridge)</label><input type="number" id="ypResIn" min="0" max="300" step="0.01"></div>
+      <div><label for="ypBatIn">Battery</label><select id="ypBatIn">
+        <option value="5">100 %</option><option value="4">80 %</option><option value="3">60 %</option><option value="2">40 %</option><option value="1">20 %</option><option value="0">0 % (empty)</option><option value="6">invalid</option></select></div>
+      <div style="flex:0"><button class="primary" id="ypSet">Set</button></div>
+    </div>
+    <h3 style="margin:16px 0 4px;font-size:15px">Change the cartridge</h3>
+    <div class="muted">As on the pump: suspend it first, then put in a new cartridge (the pump rewinds), prime the tubing and fill the cannula. Each is logged in the pump's history with its amount, for the app to read. The primes come out of the cartridge. Resume the pump when you're done.</div>
+    <div class="row">
+      <div><label for="ypCartIn">New cartridge (U)</label><input type="number" id="ypCartIn" min="0.01" max="300" step="0.01" value="160"></div>
+      <div style="flex:0"><button id="ypCart">New cartridge</button></div>
+    </div>
+    <div class="row">
+      <div><label for="ypLineIn">Prime line (U)</label><input type="number" id="ypLineIn" min="0.01" max="300" step="0.01" value="10"></div>
+      <div style="flex:0"><button id="ypLine">Prime line</button></div>
+    </div>
+    <div class="row">
+      <div><label for="ypCanIn">Fill cannula (U)</label><input type="number" id="ypCanIn" min="0.01" max="300" step="0.01" value="0.3"></div>
+      <div style="flex:0"><button id="ypCan">Fill cannula</button></div>
+    </div>
+    <div class="actions">
+      <button id="ypSuspend">Suspend</button>
+      <button id="ypReboot">Restart the pump (reboot counter +1)</button>
+      <button id="ypBonds">Forget Bluetooth bonds</button>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0 0;font-size:14px;color:var(--fg)"><input type="checkbox" id="ypOpen" style="margin-top:3px"> <span>Let any phone in without the pump's sign-in password, so an app that has none for it works at once (a real pump never does this). Untick to refuse a phone without the pump's own password, like a real pump.</span></label>
+    <div class="muted" style="margin-top:8px">The encrypted firmware (V05, V35) talks only under a session key that the phone and pump agree in the pump's key exchange, and the pump runs that exchange only for a server key it trusts. This simulated pump trusts its own, made at random on this board (no real pump's key); the panel does not hand it out, so a phone cannot run the key exchange with it yet. The clear-text firmware (V65, V03, V02) needs none of this. The pump pairs over Bluetooth by passkey: type the number shown at the top of this card.</div>
+  </section>
+  <div class="muted" id="ypMsg" role="status" aria-live="polite"></div>
+
+  </div>

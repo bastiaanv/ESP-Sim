@@ -11,6 +11,10 @@ mod inner {
     use espsim_core::screen::SimStatus;
     use espsim_dana::DanaPump;
 
+    use crate::config::{
+        ESPSIM_DANA_BASAL_PROFILE, ESPSIM_DANA_BASAL_RATES, ESPSIM_DANA_PAIRING_CODE,
+        ESPSIM_DANA_RESERVOIR_U, ESPSIM_DANA_SERIAL,
+    };
     use crate::json_util;
     use crate::store;
 
@@ -30,7 +34,7 @@ mod inner {
     }
 
     /// What a user would mind losing to a power cut.
-    type Worth = (u32, bool, bool, Option<u8>, bool, bool, u16, u8);
+    type Worth = (u32, bool, bool, Option<u8>, bool, bool, u16, u8, i64);
 
     struct Inner {
         pump: DanaPump,
@@ -53,27 +57,108 @@ mod inner {
             s.extended.is_some(),
             p.settings.max_bolus_cu,
             p.settings.profile,
+            p.clock_offset_ms() / 1000,
         )
     }
 
-    /// A new pump: its advertised name and its six-digit pairing key.
-    fn new_identity() -> ([u8; 10], [u8; 6]) {
+    fn random_serial() -> [u8; 10] {
         let mut name = *b"SIM00000AA";
         let serial = format!("{:05}", json_util::random_u32() % 100_000);
         name[3..8].copy_from_slice(serial.as_bytes());
         for letter in &mut name[8..] {
             *letter = b'A' + (json_util::random_u32() % 26) as u8;
         }
+        name
+    }
+
+    fn random_pairing_code() -> [u8; 6] {
         // From 100000, so that the passkey a phone asks for has six digits.
         let number = 100_000 + json_util::random_u32() % 900_000;
         let mut key = [0u8; 6];
         key.copy_from_slice(format!("{number:06}").as_bytes());
-        (name, key)
+        key
+    }
+
+    fn configured_serial() -> Option<[u8; 10]> {
+        let trimmed = ESPSIM_DANA_SERIAL.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() != 10
+            || !bytes[0..3].iter().all(|b| b.is_ascii_alphabetic())
+            || !bytes[3..8].iter().all(|b| b.is_ascii_digit())
+            || !bytes[8..10].iter().all(|b| b.is_ascii_alphabetic())
+        {
+            return None;
+        }
+        let mut out = [0u8; 10];
+        for (dst, &src) in out.iter_mut().zip(bytes) {
+            *dst = src.to_ascii_uppercase();
+        }
+        Some(out)
+    }
+
+    fn configured_pairing_code() -> Option<[u8; 6]> {
+        let trimmed = ESPSIM_DANA_PAIRING_CODE.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() != 6 || !bytes.iter().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut out = [0u8; 6];
+        out.copy_from_slice(bytes);
+        Some(out)
+    }
+
+    /// First-boot identity from build-time defaults, falling back to random.
+    fn default_identity() -> ([u8; 10], [u8; 6]) {
+        (
+            configured_serial().unwrap_or_else(random_serial),
+            configured_pairing_code().unwrap_or_else(random_pairing_code),
+        )
+    }
+
+    /// New pump identity: always a new serial name so phones treat it as distinct.
+    fn new_identity() -> ([u8; 10], [u8; 6]) {
+        (
+            random_serial(),
+            configured_pairing_code().unwrap_or_else(random_pairing_code),
+        )
+    }
+
+    fn parse_basal_rates(spec: &str) -> [u16; 24] {
+        let mut vals = Vec::new();
+        for tok in spec.split(',') {
+            let t = tok.trim();
+            if t.is_empty() {
+                return [50; 24];
+            }
+            let Ok(v) = t.parse::<f64>() else {
+                return [50; 24];
+            };
+            if !v.is_finite() || !(0.0..=30.0).contains(&v) {
+                return [50; 24];
+            }
+            vals.push((v * 100.0).round() as u16);
+        }
+        if vals.len() == 1 {
+            [vals[0]; 24]
+        } else if vals.len() == 24 {
+            let mut out = [0u16; 24];
+            out.copy_from_slice(&vals);
+            out
+        } else {
+            [50; 24]
+        }
     }
 
     fn fresh(name: [u8; 10], key: [u8; 6]) -> DanaPump {
         let mut pump = DanaPump::new(name, key, json_util::now_ms());
         pump.settings.timezone = (json_util::utc_offset_s() / 3600) as i8;
+        pump.set_reservoir(u32::from(ESPSIM_DANA_RESERVOIR_U.min(300)) * 100);
+        pump.settings.profile = ESPSIM_DANA_BASAL_PROFILE.min(3);
+        let rates = parse_basal_rates(ESPSIM_DANA_BASAL_RATES);
+        pump.settings.profiles = [rates; 4];
+        if let Some(&max_rate) = rates.iter().max() {
+            pump.settings.max_basal_cu_h = pump.settings.max_basal_cu_h.max(max_rate);
+        }
         pump
     }
 
@@ -123,7 +208,7 @@ mod inner {
         let restored = store::get_blob(STATE_KEY).and_then(|b| DanaPump::load(&b));
         let new = restored.is_none();
         let pump = restored.unwrap_or_else(|| {
-            let (name, key) = new_identity();
+            let (name, key) = default_identity();
             fresh(name, key)
         });
         let name = text(pump.name()).to_string();
@@ -207,6 +292,9 @@ mod inner {
                 "profile": set.profile,
                 "dailyMaxReached": s.daily_max_reached,
                 "alarm": s.alarm,
+                "clockOffsetSec": st.pump.clock_offset_ms() / 1000,
+                "pumpTime": st.pump.pump_time_secs(),
+                "timezone": set.timezone,
                 "connected": crate::ble::dana_connected(),
             })
             .to_string(),
@@ -272,6 +360,24 @@ mod inner {
                     st.pump.raise_alarm(code as u8);
                 }
                 "danaClearAlarm" => st.pump.clear_alarm(),
+                "danaSetClockOffset" => {
+                    let offset_ms = if let Some(min) = json_util::j_i64(&v, "minutes") {
+                        if !(-1440..=1440).contains(&min) {
+                            return Err("minutes is -1440 to 1440");
+                        }
+                        min * 60_000
+                    } else if let Some(sec) = json_util::j_i64(&v, "seconds") {
+                        if !(-86_400..=86_400).contains(&sec) {
+                            return Err("seconds is -86400 to 86400");
+                        }
+                        sec * 1_000
+                    } else {
+                        return Err(
+                            "minutes (-1440 to 1440) or seconds (-86400 to 86400) required",
+                        );
+                    };
+                    st.pump.set_clock_offset_ms(offset_ms);
+                }
                 "danaSetLimits" => {
                     let bolus = amount(&v, "maxBolus", 80.0, "maxBolus is 0 to 80")?;
                     let daily = amount(&v, "maxDaily", 300.0, "maxDaily is 0 to 300")?;

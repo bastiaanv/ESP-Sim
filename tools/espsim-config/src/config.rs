@@ -42,6 +42,92 @@ impl MedtrumModel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum DanaProfile {
+    #[default]
+    A,
+    B,
+    C,
+    D,
+}
+
+impl DanaProfile {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+            Self::C => "C",
+            Self::D => "D",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::A => Self::B,
+            Self::B => Self::C,
+            Self::C => Self::D,
+            Self::D => Self::A,
+        }
+    }
+}
+
+fn default_dana_pairing_code() -> String {
+    String::from("123456")
+}
+
+fn default_dana_reservoir_u() -> u16 {
+    300
+}
+
+fn default_dana_basal_rates() -> String {
+    String::from("0.50")
+}
+
+pub fn is_valid_dana_serial(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let b = trimmed.as_bytes();
+    b.len() == 10
+        && b[0..3].iter().all(|c| c.is_ascii_alphabetic())
+        && b[3..8].iter().all(|c| c.is_ascii_digit())
+        && b[8..10].iter().all(|c| c.is_ascii_alphabetic())
+}
+
+pub fn is_valid_dana_pairing_code(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.len() == 6 && trimmed.bytes().all(|c| c.is_ascii_digit())
+}
+
+pub fn parse_dana_basal_rates(s: &str) -> Option<[u16; 24]> {
+    let mut vals = Vec::new();
+    for tok in s.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            return None;
+        }
+        let v = t.parse::<f64>().ok()?;
+        if !v.is_finite() || !(0.0..=30.0).contains(&v) {
+            return None;
+        }
+        vals.push((v * 100.0).round() as u16);
+    }
+    if vals.len() == 1 {
+        Some([vals[0]; 24])
+    } else if vals.len() == 24 {
+        let mut out = [0u16; 24];
+        out.copy_from_slice(&vals);
+        Some(out)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PumpsConfig {
     pub dash: bool,
@@ -146,6 +232,16 @@ pub struct BoardConfig {
     pub log_kb: u16,
     pub tandem_history: u16,
     pub medtrum_default_model: MedtrumModel,
+    #[serde(default)]
+    pub dana_serial: String,
+    #[serde(default = "default_dana_pairing_code")]
+    pub dana_pairing_code: String,
+    #[serde(default = "default_dana_reservoir_u")]
+    pub dana_reservoir_u: u16,
+    #[serde(default)]
+    pub dana_basal_profile: DanaProfile,
+    #[serde(default = "default_dana_basal_rates")]
+    pub dana_basal_rates: String,
 }
 
 impl BoardConfig {
@@ -164,6 +260,11 @@ impl BoardConfig {
                 Chip::Esp32C3 => 256,
             },
             medtrum_default_model: MedtrumModel::U200,
+            dana_serial: String::new(),
+            dana_pairing_code: default_dana_pairing_code(),
+            dana_reservoir_u: default_dana_reservoir_u(),
+            dana_basal_profile: DanaProfile::A,
+            dana_basal_rates: default_dana_basal_rates(),
         }
     }
 }
@@ -401,6 +502,26 @@ impl SimConfig {
             warnings.push(
                 "tandem_history > 512 on ESP32-C3 may leave too little internal heap.".into(),
             );
+        }
+
+        if self.pumps.dana {
+            if !is_valid_dana_serial(&self.board.dana_serial) {
+                errors.push(
+                    "dana_serial must be empty (random) or 10 chars matching AAA00000AA.".into(),
+                );
+            }
+            if !is_valid_dana_pairing_code(&self.board.dana_pairing_code) {
+                errors.push("dana_pairing_code must be empty (random) or 6 digits.".into());
+            }
+            if self.board.dana_reservoir_u > 300 {
+                errors.push("dana_reservoir_u must be in 0..=300.".into());
+            }
+            if parse_dana_basal_rates(&self.board.dana_basal_rates).is_none() {
+                errors.push(
+                    "dana_basal_rates must be 1 rate or 24 comma-separated rates in 0.0..=30.0 U/h."
+                        .into(),
+                );
+            }
         }
 
         (errors, warnings)

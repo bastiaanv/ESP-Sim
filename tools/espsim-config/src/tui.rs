@@ -27,6 +27,7 @@ use crate::config::SimConfig;
 enum Screen {
     Main,
     ConfigureTandem,
+    ConfigureDana,
     ConfigureMedtrum,
     ConfigureCaresensAir,
     ConfigureDisplay,
@@ -39,6 +40,7 @@ impl Screen {
         match self {
             Self::Main => "Configuration",
             Self::ConfigureTandem => "Configuration > Configure Tandem",
+            Self::ConfigureDana => "Configuration > Configure Dana-i",
             Self::ConfigureMedtrum => "Configuration > Configure Medtrum",
             Self::ConfigureCaresensAir => "Configuration > Configure CareSens Air",
             Self::ConfigureDisplay => "Configuration > Configure OLED Display",
@@ -51,6 +53,7 @@ impl Screen {
         match self {
             Self::Main => "Configuration",
             Self::ConfigureTandem => "Configure Tandem",
+            Self::ConfigureDana => "Configure Dana-i",
             Self::ConfigureMedtrum => "Configure Medtrum",
             Self::ConfigureCaresensAir => "Configure CareSens Air",
             Self::ConfigureDisplay => "Configure OLED Display",
@@ -79,6 +82,11 @@ enum Field {
     LogKb,
     TandemHistory,
     MedtrumModel,
+    DanaSerial,
+    DanaPairingCode,
+    DanaReservoir,
+    DanaBasalProfile,
+    DanaBasalRates,
     AirReplayPath,
     Tz,
     ApSsidPrefix,
@@ -106,6 +114,11 @@ impl Field {
             Self::LogKb => "Log ring (KB)",
             Self::TandemHistory => "Tandem history records",
             Self::MedtrumModel => "Default Medtrum model",
+            Self::DanaSerial => "Default serial",
+            Self::DanaPairingCode => "Default pairing code",
+            Self::DanaReservoir => "Default fill level (U)",
+            Self::DanaBasalProfile => "Default basal profile",
+            Self::DanaBasalRates => "Default basal rate(s)",
             Self::AirReplayPath => "Air replay path",
             Self::Tz => "POSIX TZ",
             Self::ApSsidPrefix => "AP SSID prefix",
@@ -138,6 +151,10 @@ impl Field {
                 | Self::DisplayScl
                 | Self::LogKb
                 | Self::TandemHistory
+                | Self::DanaSerial
+                | Self::DanaPairingCode
+                | Self::DanaReservoir
+                | Self::DanaBasalRates
                 | Self::AirReplayPath
                 | Self::Tz
                 | Self::ApSsidPrefix
@@ -350,6 +367,7 @@ impl App {
 
                 let has_device_settings = self.cfg.pumps.medtrum
                     || self.cfg.pumps.tandem
+                    || self.cfg.pumps.dana
                     || self.cfg.cgms.caresens_air
                     || self.cfg.features.display;
                 if has_device_settings {
@@ -359,6 +377,9 @@ impl App {
                     }
                     if self.cfg.pumps.tandem {
                         rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureTandem)));
+                    }
+                    if self.cfg.pumps.dana {
+                        rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureDana)));
                     }
                     if self.cfg.cgms.caresens_air {
                         rows.push(Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir)));
@@ -375,6 +396,15 @@ impl App {
             Screen::ConfigureTandem => {
                 rows.push(Row::Header("Tandem Mobi"));
                 rows.push(Row::Item(ItemKind::Field(Field::TandemHistory)));
+                rows.push(Row::Item(ItemKind::Back));
+            }
+            Screen::ConfigureDana => {
+                rows.push(Row::Header("Sooil Dana-i"));
+                rows.push(Row::Item(ItemKind::Field(Field::DanaSerial)));
+                rows.push(Row::Item(ItemKind::Field(Field::DanaPairingCode)));
+                rows.push(Row::Item(ItemKind::Field(Field::DanaReservoir)));
+                rows.push(Row::Item(ItemKind::Field(Field::DanaBasalProfile)));
+                rows.push(Row::Item(ItemKind::Field(Field::DanaBasalRates)));
                 rows.push(Row::Item(ItemKind::Back));
             }
             Screen::ConfigureMedtrum => {
@@ -493,6 +523,23 @@ impl App {
                 self.cfg.board.medtrum_default_model.as_str(),
                 self.cfg.board.medtrum_default_model.serial()
             ),
+            Field::DanaSerial => {
+                if self.cfg.board.dana_serial.trim().is_empty() {
+                    "(random)".into()
+                } else {
+                    self.cfg.board.dana_serial.clone()
+                }
+            }
+            Field::DanaPairingCode => {
+                if self.cfg.board.dana_pairing_code.trim().is_empty() {
+                    "(random)".into()
+                } else {
+                    self.cfg.board.dana_pairing_code.clone()
+                }
+            }
+            Field::DanaReservoir => self.cfg.board.dana_reservoir_u.to_string(),
+            Field::DanaBasalProfile => self.cfg.board.dana_basal_profile.as_str().into(),
+            Field::DanaBasalRates => self.cfg.board.dana_basal_rates.clone(),
             Field::AirReplayPath => self
                 .cfg
                 .cgms
@@ -509,6 +556,8 @@ impl App {
 
     fn edit_seed(&self, f: Field) -> String {
         match f {
+            Field::DanaSerial => self.cfg.board.dana_serial.clone(),
+            Field::DanaPairingCode => self.cfg.board.dana_pairing_code.clone(),
             Field::AirReplayPath => self
                 .cfg
                 .cgms
@@ -528,6 +577,24 @@ impl App {
                 self.cfg.board.medtrum_default_model.serial()
             ),
             Screen::ConfigureTandem => format!("{} records", self.cfg.board.tandem_history),
+            Screen::ConfigureDana => {
+                let sn = if self.cfg.board.dana_serial.trim().is_empty() {
+                    "random"
+                } else {
+                    self.cfg.board.dana_serial.trim()
+                };
+                let pin = if self.cfg.board.dana_pairing_code.trim().is_empty() {
+                    "random"
+                } else {
+                    self.cfg.board.dana_pairing_code.trim()
+                };
+                format!(
+                    "{sn}, PIN {pin}, {}U, {} {} U/h",
+                    self.cfg.board.dana_reservoir_u,
+                    self.cfg.board.dana_basal_profile.as_str(),
+                    self.cfg.board.dana_basal_rates.trim()
+                )
+            }
             Screen::ConfigureCaresensAir => self
                 .cfg
                 .cgms
@@ -558,6 +625,7 @@ impl App {
         match f {
             Field::Medtrum => Some((Screen::ConfigureMedtrum, self.cfg.pumps.medtrum)),
             Field::Tandem => Some((Screen::ConfigureTandem, self.cfg.pumps.tandem)),
+            Field::Dana => Some((Screen::ConfigureDana, self.cfg.pumps.dana)),
             Field::CaresensAir => Some((Screen::ConfigureCaresensAir, self.cfg.cgms.caresens_air)),
             Field::Display => Some((Screen::ConfigureDisplay, self.cfg.features.display)),
             _ => None,
@@ -640,6 +708,10 @@ impl App {
                         self.cfg.board.medtrum_default_model.toggle();
                     self.dirty = true;
                 }
+                Field::DanaBasalProfile => {
+                    self.cfg.board.dana_basal_profile = self.cfg.board.dana_basal_profile.next();
+                    self.dirty = true;
+                }
                 editable => {
                     self.editing = Some(self.edit_seed(editable));
                 }
@@ -711,6 +783,37 @@ impl App {
                 }
                 Err(_) => self.status = format!("Invalid number: {trimmed}"),
             },
+            Field::DanaSerial => {
+                self.cfg.board.dana_serial = trimmed.to_ascii_uppercase();
+                self.dirty = true;
+                if self.cfg.board.dana_serial.is_empty() {
+                    self.status = "Dana serial cleared (random)".into();
+                } else {
+                    self.status = format!("{} = {}", f.label(), self.cfg.board.dana_serial);
+                }
+            }
+            Field::DanaPairingCode => {
+                self.cfg.board.dana_pairing_code = trimmed.to_string();
+                self.dirty = true;
+                if self.cfg.board.dana_pairing_code.is_empty() {
+                    self.status = "Dana pairing code cleared (random)".into();
+                } else {
+                    self.status = format!("{} = {}", f.label(), self.cfg.board.dana_pairing_code);
+                }
+            }
+            Field::DanaReservoir => match trimmed.parse() {
+                Ok(v) => {
+                    self.cfg.board.dana_reservoir_u = v;
+                    self.dirty = true;
+                    self.status = format!("{} = {v}", f.label());
+                }
+                Err(_) => self.status = format!("Invalid number: {trimmed}"),
+            },
+            Field::DanaBasalRates => {
+                self.cfg.board.dana_basal_rates = trimmed.to_string();
+                self.dirty = true;
+                self.status = format!("{} = {trimmed}", f.label());
+            }
             Field::WifiTimeout => match trimmed.parse() {
                 Ok(v) => {
                     self.cfg.board.wifi_join_timeout_s = v;
@@ -1171,13 +1274,17 @@ fn draw(frame: &mut Frame, app: &App) {
     let help = if app.confirm.is_some() {
         "←/→/Tab: choose Yes/No  Enter: confirm  y: yes  n/Esc: cancel"
     } else if app.editing.is_some() {
-        if matches!(
-            app.current_item(),
-            Some(ItemKind::Field(Field::AirReplayPath))
-        ) {
-            "Enter: commit (empty = synthetic)  Esc: cancel  Backspace: delete"
-        } else {
-            "Enter: commit  Esc: cancel  Backspace: delete"
+        match app.current_item() {
+            Some(ItemKind::Field(Field::AirReplayPath)) => {
+                "Enter: commit (empty = synthetic)  Esc: cancel  Backspace: delete"
+            }
+            Some(ItemKind::Field(Field::DanaSerial | Field::DanaPairingCode)) => {
+                "Enter: commit (empty = random)  Esc: cancel  Backspace: delete"
+            }
+            Some(ItemKind::Field(Field::DanaBasalRates)) => {
+                "Enter: commit (1 rate or 24 comma-separated U/h)  Esc: cancel  Backspace: delete"
+            }
+            _ => "Enter: commit  Esc: cancel  Backspace: delete",
         }
     } else if app.screen != Screen::Main {
         "↑/↓: move  Space/Enter/e: edit  ←/Esc: back  d: detect  b: build  f: flash  w: wipe NVS  s: save  q: quit"
@@ -1462,6 +1569,7 @@ mod tests {
         let rows = app.rows_for_screen();
         assert!(!rows.contains(&Row::Header("Device Settings")));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureTandem))));
+        assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDana))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureMedtrum))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDisplay))));
@@ -1472,6 +1580,7 @@ mod tests {
         let rows = app.rows_for_screen();
         assert!(rows.contains(&Row::Header("Device Settings")));
         assert!(rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureTandem))));
+        assert!(rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDana))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureMedtrum))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureCaresensAir))));
         assert!(!rows.contains(&Row::Item(ItemKind::Submenu(Screen::ConfigureDisplay))));
@@ -1752,5 +1861,52 @@ mod tests {
         app.activate();
         assert!(app.cfg.pumps.dana);
         assert_eq!(app.value_string(Field::Dana), "[x]");
+    }
+
+    #[test]
+    fn configure_dana_submenu_and_editing_work() {
+        let mut app = test_app(SimConfig::preset_dana_dexcom_c3());
+        select_item(&mut app, ItemKind::Field(Field::Dana));
+        app.edit_or_configure(true);
+        assert_eq!(app.screen, Screen::ConfigureDana);
+        assert_eq!(
+            app.selectable_items(),
+            vec![
+                ItemKind::Field(Field::DanaSerial),
+                ItemKind::Field(Field::DanaPairingCode),
+                ItemKind::Field(Field::DanaReservoir),
+                ItemKind::Field(Field::DanaBasalProfile),
+                ItemKind::Field(Field::DanaBasalRates),
+                ItemKind::Back,
+            ]
+        );
+        assert_eq!(app.value_string(Field::DanaSerial), "(random)");
+        assert_eq!(app.edit_seed(Field::DanaSerial), "");
+        assert_eq!(app.value_string(Field::DanaPairingCode), "123456");
+
+        select_item(&mut app, ItemKind::Field(Field::DanaSerial));
+        app.editing = Some("sim12345ab".into());
+        app.commit_edit();
+        assert_eq!(app.cfg.board.dana_serial, "SIM12345AB");
+
+        select_item(&mut app, ItemKind::Field(Field::DanaPairingCode));
+        app.editing = Some("   ".into());
+        app.commit_edit();
+        assert_eq!(app.cfg.board.dana_pairing_code, "");
+        assert_eq!(app.value_string(Field::DanaPairingCode), "(random)");
+
+        select_item(&mut app, ItemKind::Field(Field::DanaReservoir));
+        app.editing = Some("220".into());
+        app.commit_edit();
+        assert_eq!(app.cfg.board.dana_reservoir_u, 220);
+
+        select_item(&mut app, ItemKind::Field(Field::DanaBasalProfile));
+        app.activate();
+        assert_eq!(app.value_string(Field::DanaBasalProfile), "B");
+
+        select_item(&mut app, ItemKind::Field(Field::DanaBasalRates));
+        app.editing = Some("0.85".into());
+        app.commit_edit();
+        assert_eq!(app.cfg.board.dana_basal_rates, "0.85");
     }
 }
