@@ -150,7 +150,9 @@ struct ConfirmModal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProbeSync {
     Always,
+    #[cfg(test)]
     IfClean,
+    #[cfg(test)]
     Never,
 }
 
@@ -216,6 +218,23 @@ impl App {
         self.boards.get(self.selected_board)
     }
 
+    fn locked_chip(&self) -> Option<Chip> {
+        self.active_board().and_then(|b| b.chip)
+    }
+
+    fn identify_target_index(&self) -> Option<usize> {
+        if self.screen == Screen::SelectBoard {
+            if let Some(ItemKind::Board(idx)) = self.current_item() {
+                return Some(idx);
+            }
+        }
+        if self.boards.is_empty() {
+            None
+        } else {
+            Some(self.selected_board.min(self.boards.len() - 1))
+        }
+    }
+
     fn select_board(&mut self, idx: usize) {
         if idx >= self.boards.len() {
             return;
@@ -225,34 +244,72 @@ impl App {
             board::stop_identify_boards(&mut self.boards);
             self.identifying = false;
         }
+        let synced = if let Some(chip) = self.boards[idx].chip {
+            if self.cfg.chip != chip {
+                self.cfg.set_chip(chip);
+                self.dirty = true;
+                Some(chip)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let b = &self.boards[idx];
         self.board_hint = b.hint.clone();
-        self.status = format!(
-            "Selected #{} {}: {}",
-            b.index,
-            b.port.port,
-            b.status_label()
-        );
+        self.status = match synced {
+            Some(chip) => format!(
+                "Selected #{} {}: {} (chip synced to {})",
+                b.index,
+                b.port.port,
+                b.status_label(),
+                chip.as_str()
+            ),
+            None => format!(
+                "Selected #{} {}: {}",
+                b.index,
+                b.port.port,
+                b.status_label()
+            ),
+        };
     }
 
     fn toggle_identify(&mut self, duration_s: u8) {
-        if self.boards.is_empty() {
-            self.status = "No connected boards to identify".into();
+        let Some(target_idx) = self.identify_target_index() else {
+            self.status = "No connected board to identify".into();
+            return;
+        };
+        if self.boards[target_idx].identifying {
+            board::stop_identify_board(&mut self.boards[target_idx]);
+            self.identifying = self.boards.iter().any(|b| b.identifying);
+            self.status = format!("Stopped identifying #{}", self.boards[target_idx].index);
             return;
         }
-        if self.identifying {
-            board::stop_identify_boards(&mut self.boards);
+        for (i, b) in self.boards.iter_mut().enumerate() {
+            if i != target_idx && b.identifying {
+                board::stop_identify_board(b);
+            }
+        }
+        if !self.boards[target_idx].supports_identify() {
             self.identifying = false;
-            self.status = "Stopped LED identification".into();
+            let b = &self.boards[target_idx];
+            self.status = format!(
+                "#{} {} does not support LED identify (flash ESP-Sim first)",
+                b.index, b.port.port
+            );
             return;
         }
-        let count = board::identify_boards(&mut self.boards, duration_s);
-        if count > 0 {
-            self.identifying = true;
-            self.status =
-                format!("Identifying {count} board(s) for {duration_s}s (press i to stop)");
+        let ok = board::identify_board(&mut self.boards[target_idx], duration_s);
+        self.identifying = ok;
+        let b = &self.boards[target_idx];
+        if ok {
+            let (cname, _) = b.color_info();
+            self.status = format!(
+                "Identifying #{} ({cname} · {}x) for {duration_s}s — press i to stop",
+                b.index, b.index
+            );
         } else {
-            self.status = "No connected board supports LED identify (flash ESP-Sim first)".into();
+            self.status = format!("Failed to reach #{} {} for identify", b.index, b.port.port);
         }
     }
 
@@ -376,7 +433,9 @@ impl App {
 
         let sync_chip = match outcome.sync {
             ProbeSync::Always => true,
+            #[cfg(test)]
             ProbeSync::IfClean => !self.dirty,
+            #[cfg(test)]
             ProbeSync::Never => false,
         };
         let mut mismatch = false;
@@ -508,7 +567,7 @@ impl App {
                 }
             }
             Screen::SelectBoard => {
-                rows.push(hdr("Connected Boards (press i to blink LEDs)"));
+                rows.push(hdr("Connected Boards"));
                 for i in 0..self.boards.len() {
                     rows.push(Row::Item(ItemKind::Board(i)));
                 }
@@ -715,21 +774,23 @@ impl App {
             ItemKind::Field(field) => match field {
                 Field::Board => {
                     self.enter_screen(Screen::SelectBoard);
-                    if !self.boards.is_empty() && !self.identifying {
-                        let count = board::identify_boards(&mut self.boards, 20);
-                        if count > 0 {
-                            self.identifying = true;
-                            self.status = format!("Identifying {count} board(s) for 20s");
-                        }
-                    }
+                    self.selected = self.selected_board;
+                    self.clamp_selected();
                 }
                 Field::Chip => {
-                    let next = match self.cfg.chip {
-                        Chip::Esp32S3 => Chip::Esp32C3,
-                        Chip::Esp32C3 => Chip::Esp32S3,
-                    };
-                    self.cfg.set_chip(next);
-                    self.dirty = true;
+                    if let Some(locked) = self.locked_chip() {
+                        self.status = format!(
+                            "Chip locked to connected {} (disconnect or select another board to change)",
+                            locked.as_str()
+                        );
+                    } else {
+                        let next = match self.cfg.chip {
+                            Chip::Esp32S3 => Chip::Esp32C3,
+                            Chip::Esp32C3 => Chip::Esp32S3,
+                        };
+                        self.cfg.set_chip(next);
+                        self.dirty = true;
+                    }
                 }
                 Field::Dash => {
                     self.cfg.pumps.dash = !self.cfg.pumps.dash;
@@ -870,6 +931,9 @@ impl App {
         self.preset_idx = (self.preset_idx + 1) % presets.len();
         let (name, cfg) = &presets[self.preset_idx];
         self.cfg = cfg.clone();
+        if let Some(locked) = self.locked_chip() {
+            self.cfg.set_chip(locked);
+        }
         self.screen = Screen::Main;
         self.nav_stack.clear();
         self.clamp_selected();
@@ -1119,10 +1183,21 @@ fn draw(frame: &mut Frame, app: &App) {
                         } else {
                             app.value_string(field)
                         };
-                        Line::from(vec![
-                            Span::raw(format!("  {:<24} ", field.label())),
-                            Span::styled(val, Style::default().fg(Color::Yellow)),
-                        ])
+                        if field == Field::Chip && app.locked_chip().is_some() {
+                            Line::from(vec![
+                                Span::raw(format!("  {:<24} ", field.label())),
+                                Span::styled(val, Style::default().fg(Color::DarkGray)),
+                                Span::styled(
+                                    " (locked to board)",
+                                    Style::default().fg(Color::DarkGray),
+                                ),
+                            ])
+                        } else {
+                            Line::from(vec![
+                                Span::raw(format!("  {:<24} ", field.label())),
+                                Span::styled(val, Style::default().fg(Color::Yellow)),
+                            ])
+                        }
                     }
                     ItemKind::Const(spec) => {
                         let val = if is_selected {
@@ -1160,10 +1235,17 @@ fn draw(frame: &mut Frame, app: &App) {
                                 "Red" => Color::Red,
                                 _ => Color::Cyan,
                             };
-                            Span::styled(
-                                format!(" [{cname} · {}x]", b.index),
-                                Style::default().fg(led_color),
-                            )
+                            if b.identifying {
+                                Span::styled(
+                                    format!(" [blinking {cname} · {}x]", b.index),
+                                    Style::default().fg(led_color).add_modifier(Modifier::BOLD),
+                                )
+                            } else {
+                                Span::styled(
+                                    format!(" [{cname} · {}x]", b.index),
+                                    Style::default().fg(led_color),
+                                )
+                            }
                         } else {
                             Span::styled(" [no LED]", Style::default().fg(Color::DarkGray))
                         };
@@ -1280,16 +1362,11 @@ fn draw(frame: &mut Frame, app: &App) {
             format!("#{} {}: {}{count_tag}", b.index, b.port.port, b.detail),
             Style::default().fg(color),
         )));
-        if b.supports_identify() {
+        if b.identifying {
             let (cname, _) = b.color_info();
-            let id_state = if app.identifying {
-                format!("LED: blinking {cname} ({}x) — i to stop", b.index)
-            } else {
-                format!("LED: {cname} ({}x) — press i to blink", b.index)
-            };
             board_lines.push(Line::from(Span::styled(
-                id_state,
-                Style::default().fg(Color::DarkGray),
+                format!("Blinking {cname} ({}x) — press i to stop", b.index),
+                Style::default().fg(Color::Cyan),
             )));
         }
     } else {
@@ -1446,10 +1523,12 @@ fn draw(frame: &mut Frame, app: &App) {
             },
             _ => "Enter: commit  Esc: cancel  Backspace: delete",
         }
+    } else if app.screen == Screen::SelectBoard {
+        "↑/↓: move  Enter: select  i: identify  d: detect  ←/Esc: back  q: quit"
     } else if app.screen != Screen::Main {
-        "↑/↓: move  Space/Enter/e: edit  ←/Esc: back  d: detect  b: build  f: flash  w: wipe NVS  s: save  q: quit"
+        "↑/↓: move  Space/Enter/e: edit  ←/Esc: back  d: detect  i: identify  b: build  f: flash  w: wipe NVS  s: save  q: quit"
     } else {
-        "↑/↓: move  Space/Enter: toggle  e: cfg  d: detect  b: build  f: flash  w: wipe NVS  p: preset  s: save  q: quit"
+        "↑/↓: move  Space/Enter: toggle  e: cfg  d: detect  i: identify  b: build  f: flash  w: wipe NVS  p: preset  s: save  q: quit"
     };
     let footer = Paragraph::new(format!("{help}   |   {}", app.status))
         .block(Block::default().borders(Borders::ALL));
@@ -1484,11 +1563,6 @@ where
 }
 
 pub fn run(cfg: SimConfig, path: &Path) -> Result<()> {
-    let startup_sync = if path.exists() {
-        ProbeSync::Never
-    } else {
-        ProbeSync::IfClean
-    };
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
@@ -1496,7 +1570,7 @@ pub fn run(cfg: SimConfig, path: &Path) -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
 
     let mut app = App::with_boards(cfg, path, Vec::new());
-    app.start_async_probe(startup_sync, false, true);
+    app.start_async_probe(ProbeSync::Always, false, false);
     let res = run_loop(&mut terminal, app);
 
     disable_raw_mode()?;
@@ -1567,7 +1641,7 @@ fn run_loop(
                 KeyCode::Right | KeyCode::Char('l') => app.edit_or_configure(false),
                 KeyCode::Char('p') => app.cycle_preset(),
                 KeyCode::Char('s') => app.save(),
-                KeyCode::Char('d') => app.start_async_probe(ProbeSync::Always, true, true),
+                KeyCode::Char('d') => app.start_async_probe(ProbeSync::Always, true, false),
                 KeyCode::Char('i') => app.toggle_identify(15),
                 KeyCode::Char('b') => {
                     app.open_confirm(ConfirmAction::Build);
@@ -2156,7 +2230,15 @@ mod tests {
     }
 
     #[test]
-    fn chip_mismatch_warns_allows_build_and_blocks_flash() {
+    fn chip_locks_to_connected_board_and_flash_guards_mismatch() {
+        // Without a connected board, Chip toggles freely.
+        let mut unplugged = test_app(SimConfig::preset_all_s3());
+        select_item(&mut unplugged, ItemKind::Field(Field::Chip));
+        unplugged.activate();
+        assert_eq!(unplugged.cfg.chip, Chip::Esp32C3);
+        unplugged.activate();
+        assert_eq!(unplugged.cfg.chip, Chip::Esp32S3);
+
         let mut app = test_app(SimConfig::preset_all_s3());
         app.apply_probe_boards(
             vec![mk_board(
@@ -2173,31 +2255,38 @@ mod tests {
             )],
             ProbeSync::Always,
         );
+        assert_eq!(app.locked_chip(), Some(Chip::Esp32S3));
         assert!(app.chip_mismatch_warning().is_none());
 
-        // Swapping target chip and building stay unlocked, but flashing is blocked.
+        // Chip selector is locked when a board with a known chip is connected.
         select_item(&mut app, ItemKind::Field(Field::Chip));
         app.activate();
-        assert_eq!(app.cfg.chip, Chip::Esp32C3);
+        assert_eq!(app.cfg.chip, Chip::Esp32S3);
+        assert!(app.status.contains("Chip locked"));
+
+        // Cycling presets preserves the locked chip.
+        app.cycle_preset();
+        assert_eq!(app.cfg.chip, Chip::Esp32S3);
+
+        // Defense-in-depth: if a mismatch exists via ProbeSync::Never, Flash is blocked.
+        app.apply_probe_boards(
+            vec![mk_board(
+                1,
+                "/dev/cu.usbmodem101",
+                Some(Chip::Esp32C3),
+                true,
+                FirmwareStatus::Unflashed,
+            )],
+            ProbeSync::Never,
+        );
         let warn = app
             .chip_mismatch_warning()
             .expect("expected mismatch warning");
-        assert!(warn.contains("esp32s3"));
         assert!(warn.contains("esp32c3"));
-
-        assert!(app.open_confirm(ConfirmAction::Build));
-        app.handle_confirm_key(KeyCode::Esc);
-
+        assert!(warn.contains("esp32s3"));
         assert!(!app.open_confirm(ConfirmAction::Flash));
         assert!(app.confirm.is_none());
         assert!(app.status.contains("Flash blocked"));
-
-        // Switching back clears the mismatch warning and allows flashing.
-        app.activate();
-        assert_eq!(app.cfg.chip, Chip::Esp32S3);
-        assert!(app.chip_mismatch_warning().is_none());
-        assert!(app.open_confirm(ConfirmAction::Flash));
-        assert!(app.confirm.unwrap().yes_selected);
     }
 
     #[test]
@@ -2277,14 +2366,33 @@ mod tests {
         let mut app = test_app(SimConfig::preset_all_s3());
         app.apply_probe_boards(vec![b1.clone(), b2.clone()], ProbeSync::Never);
         assert_eq!(app.selected_board, 0);
+        assert_eq!(app.identify_target_index(), Some(0));
         assert!(app.open_confirm(ConfirmAction::Flash));
         app.handle_confirm_key(KeyCode::Esc);
 
-        // Selecting board #2 (C3) while targeting S3 blocks Flash.
+        // Opening SelectBoard does NOT auto-blink and focuses the active board.
+        select_item(&mut app, ItemKind::Field(Field::Board));
+        app.activate();
+        assert_eq!(app.screen, Screen::SelectBoard);
+        assert!(!app.identifying);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.identify_target_index(), Some(0));
+        app.move_down();
+        assert_eq!(app.identify_target_index(), Some(1));
+
+        // Selecting board #2 (C3) auto-syncs cfg.chip to Esp32C3 and locks Field::Chip.
         app.select_board(1);
+        app.go_back();
         assert_eq!(app.active_board().unwrap().port.port, "/dev/cu.usbmodem201");
-        assert!(app.chip_mismatch_warning().is_some());
-        assert!(!app.open_confirm(ConfirmAction::Flash));
+        assert_eq!(app.cfg.chip, Chip::Esp32C3);
+        assert_eq!(app.locked_chip(), Some(Chip::Esp32C3));
+        assert!(app.chip_mismatch_warning().is_none());
+        assert_eq!(app.identify_target_index(), Some(1));
+
+        select_item(&mut app, ItemKind::Field(Field::Chip));
+        app.activate();
+        assert_eq!(app.cfg.chip, Chip::Esp32C3);
+        assert!(app.status.contains("Chip locked"));
 
         // Re-probe preserves selection by port path even if ordering changes.
         app.apply_probe_boards(vec![b2, b1], ProbeSync::Never);

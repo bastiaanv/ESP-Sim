@@ -90,14 +90,12 @@ Because `firmware/build.rs` iterates `build_consts::ALL` and calls `emit_env(spe
 - **Codegen (`codegen::build_plan`):** Iterates `build_consts::ALL` and populates `env` (skipping `ConstOwner::Display` when `features.display` is `false`).
 - **TUI (`tui.rs`):**
   - Renders `[e] Configure` inline on every checked/enabled configurable device row; pressing `e` opens `Screen::Constants(owner)` (or `Screen::ConfigureCaresensAir` for the replay path).
-  - **Device** row under **Target Board** opens **Select Connected Board** (`Screen::SelectBoard`) when multiple boards are plugged in, showing `ESP-Sim` vs `Unflashed` badges and LED blink/color cues (`#1` Cyan 1×, `#2` Green 2×, `#3` Magenta 3×, `#4` Amber 4×, `#5` Red 5×). Pressing `i` toggles LED identification across all capable boards.
+  - **Device** row under **Target Board** opens **Select Connected Board** (`Screen::SelectBoard`) when multiple boards are plugged in, showing `ESP-Sim` vs `Unflashed` badges and LED blink/color cues (`#1` Cyan 1×, `#2` Green 2×, `#3` Magenta 3×, `#4` Amber 4×, `#5` Red 5×).
+  - LEDs only blink when requested via `i: identify` in the bottom footer bar (no auto-blink on startup, re-probe, or opening `SelectBoard`), blinking only the currently selected board (or the highlighted board inside `SelectBoard`).
   - **Board Configuration** always exposes `Wi-Fi Settings` and `System Settings`.
   - Selecting a constant displays its `env:` name, dotted `key`, S3/C3 `default`, `type` bounds, and `description` in the **Setting** pane.
-  - Launches an asynchronous multi-board probe on startup (non-blocking, auto-blinks when 2+ boards are connected) and on `d`:
-    - Existing `espsim.toml` on launch: keeps saved target chip (`ProbeSync::Never`) and warns on mismatch.
-    - No `espsim.toml` on launch: auto-syncs chip if still unmodified (`ProbeSync::IfClean`).
-    - Pressing `d`: re-probes and syncs to the selected board (`ProbeSync::Always`).
-  - When the selected board's chip mismatches the target, the target selector and **Build** (`b`) remain unlocked, while **Flash** (`f`) is blocked until the target matches or the board is re-probed.
+  - Launches an asynchronous multi-board probe on startup (non-blocking, without auto-blinking) and on `d`, syncing the target chip to the selected board (`ProbeSync::Always`).
+  - When a connected board's chip is known, **Chip** is auto-synced and locked to that board (and unlocked when no board is connected or the chip is unknown). **Flash** (`f`) remains guarded against any chip mismatch as defense-in-depth.
 
 ---
 

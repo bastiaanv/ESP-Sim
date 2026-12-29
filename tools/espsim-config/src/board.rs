@@ -243,6 +243,27 @@ pub fn stop_identify_boards(boards: &mut [ConnectedBoard]) {
     }
 }
 
+/// Trigger LED color + blink identification on a single capable board.
+pub fn identify_board(board: &mut ConnectedBoard, duration_s: u8) -> bool {
+    if !board.supports_identify() {
+        board.identifying = false;
+        return false;
+    }
+    let blinks = board.index.clamp(1, 10) as u8;
+    let (_, color_hex) = board.color_info();
+    let ok = usb_client::send_identify(&board.port.port, blinks, duration_s, Some(color_hex));
+    board.identifying = ok;
+    ok
+}
+
+/// Stop LED identification on a single capable board.
+pub fn stop_identify_board(board: &mut ConnectedBoard) {
+    if board.supports_identify() {
+        let _ = usb_client::send_identify(&board.port.port, 0, 1, None);
+    }
+    board.identifying = false;
+}
+
 fn pick_single_port(explicit_port: Option<&str>) -> Result<String> {
     if let Some(p) = explicit_port {
         return Ok(p.to_string());
