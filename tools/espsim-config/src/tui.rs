@@ -4,6 +4,9 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -138,6 +141,20 @@ struct ConfirmModal {
     yes_selected: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeSync {
+    Always,
+    IfClean,
+    Never,
+}
+
+struct ProbeOutcome {
+    ports: Vec<DetectedPort>,
+    probe: Option<BoardProbe>,
+    sync: ProbeSync,
+    manual: bool,
+}
+
 struct App {
     cfg: SimConfig,
     path: PathBuf,
@@ -150,6 +167,8 @@ struct App {
     board_ports: Vec<DetectedPort>,
     board_probe: Option<BoardProbe>,
     board_hint: Option<String>,
+    probing: bool,
+    probe_rx: Option<mpsc::Receiver<ProbeOutcome>>,
     status: String,
     dirty: bool,
 }
@@ -178,9 +197,22 @@ impl App {
             board_ports,
             board_probe: None,
             board_hint: None,
+            probing: false,
+            probe_rx: None,
             status,
             dirty: false,
         }
+    }
+
+    fn chip_mismatch_warning(&self) -> Option<String> {
+        let detected = self.board_probe.as_ref().and_then(|p| p.chip)?;
+        (detected != self.cfg.chip).then(|| {
+            format!(
+                "Connected board is {}, but target is {}.",
+                detected.as_str(),
+                self.cfg.chip.as_str()
+            )
+        })
     }
 
     fn open_confirm(&mut self, action: ConfirmAction) -> bool {
@@ -211,9 +243,14 @@ impl App {
             }
             ConfirmAction::FactoryReset => unreachable!(),
         }
+        let yes_selected = match action {
+            ConfirmAction::Flash => self.chip_mismatch_warning().is_none(),
+            ConfirmAction::Build => true,
+            ConfirmAction::FactoryReset => unreachable!(),
+        };
         self.confirm = Some(ConfirmModal {
             action,
-            yes_selected: true,
+            yes_selected,
         });
         true
     }
@@ -252,16 +289,35 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     fn apply_probe(&mut self, probe: BoardProbe) {
+        self.apply_probe_with_sync(probe, true);
+    }
+
+    fn apply_probe_with_sync(&mut self, probe: BoardProbe, sync_chip: bool) {
         if probe.ready {
             self.board_hint = None;
+            let mut mismatch = false;
             if let Some(chip) = probe.chip {
                 if self.cfg.chip != chip {
-                    self.cfg.set_chip(chip);
-                    self.dirty = true;
+                    if sync_chip {
+                        self.cfg.set_chip(chip);
+                        self.dirty = true;
+                    } else {
+                        mismatch = true;
+                    }
                 }
             }
-            self.status = format!("Probed {}: {}", probe.port, probe.detail);
+            if mismatch {
+                self.status = format!(
+                    "Probed {}: {} (mismatch with target {})",
+                    probe.port,
+                    probe.detail,
+                    self.cfg.chip.as_str()
+                );
+            } else {
+                self.status = format!("Probed {}: {}", probe.port, probe.detail);
+            }
         } else {
             self.board_hint = probe
                 .hint
@@ -272,18 +328,80 @@ impl App {
         self.board_probe = Some(probe);
     }
 
-    fn detect_and_probe(&mut self) {
-        self.board_ports = board::detect_ports();
-        if let Some(first) = self.board_ports.first().cloned() {
-            let probe = board::probe_board(&first.port);
-            self.apply_probe(probe);
-        } else {
-            self.board_probe = None;
-            self.board_hint = Some(format!(
-                "No ESP32 serial port detected. {}",
-                board::BOOTLOADER_HINT
-            ));
-            self.status = "No ESP32 board detected".into();
+    fn apply_probe_outcome(&mut self, outcome: ProbeOutcome) {
+        self.board_ports = outcome.ports;
+        match outcome.probe {
+            Some(probe) => {
+                let sync_chip = match outcome.sync {
+                    ProbeSync::Always => true,
+                    ProbeSync::IfClean => !self.dirty,
+                    ProbeSync::Never => false,
+                };
+                self.apply_probe_with_sync(probe, sync_chip);
+            }
+            None => {
+                self.board_probe = None;
+                if outcome.manual {
+                    self.board_hint = Some(format!(
+                        "No ESP32 serial port detected. {}",
+                        board::BOOTLOADER_HINT
+                    ));
+                    self.status = "No ESP32 board detected".into();
+                } else {
+                    self.board_hint = None;
+                }
+            }
+        }
+    }
+
+    fn start_async_probe(&mut self, sync: ProbeSync, manual: bool) {
+        if self.probing {
+            return;
+        }
+        self.probing = true;
+        if manual {
+            self.status = "Probing connected board…".into();
+        }
+        let (tx, rx) = mpsc::channel();
+        self.probe_rx = Some(rx);
+        thread::spawn(move || {
+            let ports = board::detect_ports();
+            let probe = ports.first().map(|p| board::probe_board(&p.port));
+            let _ = tx.send(ProbeOutcome {
+                ports,
+                probe,
+                sync,
+                manual,
+            });
+        });
+    }
+
+    fn poll_probe(&mut self) -> bool {
+        let Some(ref rx) = self.probe_rx else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.probing = false;
+                self.probe_rx = None;
+                self.apply_probe_outcome(outcome);
+                true
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.probing = false;
+                self.probe_rx = None;
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+        }
+    }
+
+    fn wait_for_probe(&mut self) {
+        if let Some(rx) = self.probe_rx.take() {
+            self.probing = false;
+            if let Ok(outcome) = rx.recv() {
+                self.apply_probe_outcome(outcome);
+            }
         }
     }
 
@@ -730,6 +848,12 @@ fn draw_confirm_modal(
                     .map(|p| p.port.as_str())
                     .unwrap_or("auto-detect");
                 lines.push(Line::from(format!("port: {port_label}")));
+                if let Some(warn) = app.chip_mismatch_warning() {
+                    lines.push(Line::from(Span::styled(
+                        format!("WARNING: {warn}"),
+                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                    )));
+                }
                 let note = match board::build_state(&app.cfg) {
                     board::BuildState::Current => "plan: flash existing ELF (NVS preserved)",
                     board::BuildState::Missing => {
@@ -952,7 +1076,11 @@ fn draw(frame: &mut Frame, app: &App) {
     // Right: live budget gauges, Cargo features, validation messages.
     let report = budget::estimate(&app.cfg);
     let plan = codegen::build_plan(&app.cfg);
-    let (errors, warnings) = app.cfg.validate();
+    let (errors, mut warnings) = app.cfg.validate();
+    let chip_mismatch = app.chip_mismatch_warning();
+    if let Some(ref warn) = chip_mismatch {
+        warnings.push(warn.clone());
+    }
 
     let right = Layout::default()
         .direction(Direction::Vertical)
@@ -994,7 +1122,12 @@ fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(ram_gauge, right[1]);
 
     let mut board_lines = Vec::new();
-    if let Some(ref p) = app.board_probe {
+    if app.probing {
+        board_lines.push(Line::from(Span::styled(
+            "Probing connected board…",
+            Style::default().fg(Color::Cyan),
+        )));
+    } else if let Some(ref p) = app.board_probe {
         let color = if p.ready { Color::Green } else { Color::Yellow };
         board_lines.push(Line::from(Span::styled(
             format!("{}: {}", p.port, p.detail),
@@ -1016,7 +1149,14 @@ fn draw(frame: &mut Frame, app: &App) {
             Style::default().fg(Color::DarkGray),
         )));
     }
-    if let Some(ref hint) = app.board_hint {
+    if let Some(ref warn) = chip_mismatch {
+        board_lines.push(Line::from(Span::styled(
+            format!("WARN: {warn}"),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )));
+    } else if let Some(ref hint) = app.board_hint {
         board_lines.push(Line::from(Span::styled(
             hint.clone(),
             Style::default().fg(Color::Yellow),
@@ -1195,14 +1335,20 @@ where
 }
 
 pub fn run(cfg: SimConfig, path: &Path) -> Result<()> {
-    let ports = board::detect_ports();
+    let startup_sync = if path.exists() {
+        ProbeSync::Never
+    } else {
+        ProbeSync::IfClean
+    };
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = ratatui::backend::CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let res = run_loop(&mut terminal, App::with_ports(cfg, path, ports));
+    let mut app = App::with_ports(cfg, path, Vec::new());
+    app.start_async_probe(startup_sync, false);
+    let res = run_loop(&mut terminal, app);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
@@ -1215,7 +1361,11 @@ fn run_loop(
     mut app: App,
 ) -> Result<()> {
     loop {
+        app.poll_probe();
         terminal.draw(|f| draw(f, &app))?;
+        if app.probing && !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
                 continue;
@@ -1239,8 +1389,14 @@ fn run_loop(
                     }
                     match action {
                         ConfirmAction::Build => execute_build(terminal, &mut app),
-                        ConfirmAction::Flash => execute_flash(terminal, &mut app),
-                        ConfirmAction::FactoryReset => execute_factory_reset(terminal, &mut app),
+                        ConfirmAction::Flash => {
+                            app.wait_for_probe();
+                            execute_flash(terminal, &mut app);
+                        }
+                        ConfirmAction::FactoryReset => {
+                            app.wait_for_probe();
+                            execute_factory_reset(terminal, &mut app);
+                        }
                     }
                 }
                 continue;
@@ -1262,7 +1418,7 @@ fn run_loop(
                 KeyCode::Right | KeyCode::Char('l') => app.edit_or_configure(false),
                 KeyCode::Char('p') => app.cycle_preset(),
                 KeyCode::Char('s') => app.save(),
-                KeyCode::Char('d') => app.detect_and_probe(),
+                KeyCode::Char('d') => app.start_async_probe(ProbeSync::Always, true),
                 KeyCode::Char('b') => {
                     app.open_confirm(ConfirmAction::Build);
                 }
@@ -1812,5 +1968,110 @@ mod tests {
         app.editing = Some("0.85".into());
         app.commit_edit();
         assert_eq!(app.cfg.board.dana_basal_rates, "0.85");
+    }
+
+    #[test]
+    fn chip_mismatch_warning_and_flash_confirm_default() {
+        let mut app = test_app(SimConfig::preset_all_s3());
+        app.apply_probe(BoardProbe {
+            port: "/dev/cu.usbmodem101".into(),
+            chip: Some(Chip::Esp32S3),
+            flash_mb: Some(16),
+            mac: None,
+            ready: true,
+            detail: "esp32s3, 16 MB flash".into(),
+            hint: None,
+        });
+        assert!(app.chip_mismatch_warning().is_none());
+
+        // Swapping target chip is NOT blocked, but warns and defaults Flash to No.
+        select_item(&mut app, ItemKind::Field(Field::Chip));
+        app.activate();
+        assert_eq!(app.cfg.chip, Chip::Esp32C3);
+        let warn = app
+            .chip_mismatch_warning()
+            .expect("expected mismatch warning");
+        assert!(warn.contains("esp32s3"));
+        assert!(warn.contains("esp32c3"));
+
+        assert!(app.open_confirm(ConfirmAction::Flash));
+        assert_eq!(
+            app.confirm,
+            Some(ConfirmModal {
+                action: ConfirmAction::Flash,
+                yes_selected: false,
+            })
+        );
+        app.handle_confirm_key(KeyCode::Esc);
+
+        // Switching back clears the mismatch warning and restores Flash default Yes.
+        app.activate();
+        assert_eq!(app.cfg.chip, Chip::Esp32S3);
+        assert!(app.chip_mismatch_warning().is_none());
+        assert!(app.open_confirm(ConfirmAction::Flash));
+        assert!(app.confirm.unwrap().yes_selected);
+    }
+
+    #[test]
+    fn async_probe_poll_and_sync_modes() {
+        let sample_probe = |chip: Chip| BoardProbe {
+            port: "/dev/cu.usbmodem101".into(),
+            chip: Some(chip),
+            flash_mb: Some(4),
+            mac: None,
+            ready: true,
+            detail: format!("{}, 4 MB flash", chip.as_str()),
+            hint: None,
+        };
+
+        // ProbeSync::Never keeps the loaded chip and surfaces a mismatch warning.
+        let mut app = test_app(SimConfig::preset_all_s3());
+        let (tx, rx) = mpsc::channel();
+        app.probing = true;
+        app.probe_rx = Some(rx);
+        tx.send(ProbeOutcome {
+            ports: Vec::new(),
+            probe: Some(sample_probe(Chip::Esp32C3)),
+            sync: ProbeSync::Never,
+            manual: false,
+        })
+        .unwrap();
+        assert!(app.poll_probe());
+        assert!(!app.probing);
+        assert!(app.probe_rx.is_none());
+        assert_eq!(app.cfg.chip, Chip::Esp32S3);
+        assert!(app.chip_mismatch_warning().is_some());
+
+        // ProbeSync::IfClean skips syncing when dirty, syncs when clean.
+        let mut dirty_app = test_app(SimConfig::preset_all_s3());
+        dirty_app.dirty = true;
+        dirty_app.apply_probe_outcome(ProbeOutcome {
+            ports: Vec::new(),
+            probe: Some(sample_probe(Chip::Esp32C3)),
+            sync: ProbeSync::IfClean,
+            manual: false,
+        });
+        assert_eq!(dirty_app.cfg.chip, Chip::Esp32S3);
+        assert!(dirty_app.chip_mismatch_warning().is_some());
+
+        let mut clean_app = test_app(SimConfig::preset_all_s3());
+        clean_app.apply_probe_outcome(ProbeOutcome {
+            ports: Vec::new(),
+            probe: Some(sample_probe(Chip::Esp32C3)),
+            sync: ProbeSync::IfClean,
+            manual: false,
+        });
+        assert_eq!(clean_app.cfg.chip, Chip::Esp32C3);
+        assert!(clean_app.chip_mismatch_warning().is_none());
+
+        // ProbeSync::Always syncs even when dirty.
+        dirty_app.apply_probe_outcome(ProbeOutcome {
+            ports: Vec::new(),
+            probe: Some(sample_probe(Chip::Esp32C3)),
+            sync: ProbeSync::Always,
+            manual: true,
+        });
+        assert_eq!(dirty_app.cfg.chip, Chip::Esp32C3);
+        assert!(dirty_app.chip_mismatch_warning().is_none());
     }
 }
