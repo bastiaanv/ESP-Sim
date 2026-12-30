@@ -10,10 +10,33 @@ pub mod codec;
 pub mod commands;
 pub mod registers;
 
+use alloc::format;
+use alloc::vec::Vec;
+
 pub const E3_SERIAL_LEN: usize = 7;
 pub const E3_SENSOR_ID_LEN: usize = 10;
 // Largest E3 answer: 16 bytes.
 pub const TX_MAX: usize = 24;
+// 12 hours of readings, one every 5 minutes.
+pub const EV_STORE: usize = 144;
+pub const EV_KEEPALIVE_EVERY: i64 = 60;
+pub const EV_E3_SESSION: i64 = 180 * 86_400;
+pub const READING_INTERVAL: i64 = 300;
+pub const EV_TREND_DOWN_FAST: u8 = 1;
+pub const EV_TREND_DOWN: u8 = 2;
+pub const EV_TREND_FLAT: u8 = 4;
+pub const EV_TREND_UP: u8 = 8;
+pub const EV_TREND_UP_FAST: u8 = 16;
+// The glucose wave completes one cycle an hour.
+const WAVE_PERIOD: f64 = 3600.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct E3Record {
+    pub rec: u32,
+    pub t: i64,
+    pub glucose: u16,
+    pub trend: u8,
+}
 
 #[derive(Clone, Debug)]
 pub struct E3State {
@@ -47,6 +70,11 @@ pub struct E3State {
     pub calibrations: u16,
     pub last_cal_t: u32,
     pub last_cal: u16,
+    pub records: Vec<E3Record>, // oldest first
+    pub last_rec: u32,
+    pub next_reading: u32, // slot of the next reading due, counted from activation
+    pub glucose: u16,
+    pub trend: i8, // tenths of mg/dL per minute; the wave's amplitude
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +139,11 @@ impl Default for E3State {
             calibrations: 0,
             last_cal_t: 0,
             last_cal: 0,
+            records: Vec::new(),
+            last_rec: 0,
+            next_reading: 0,
+            glucose: 120,
+            trend: 0,
         }
     }
 }
@@ -131,6 +164,15 @@ impl E3State {
         st.inserted = now;
         st
     }
+
+    pub fn record(&self, rec: u32) -> Option<&E3Record> {
+        let first = self.records.first()?;
+        let last = self.records.last()?;
+        if rec < first.rec || rec > last.rec {
+            return None;
+        }
+        self.records.get((rec - first.rec) as usize)
+    }
 }
 
 pub trait E3Io {
@@ -148,6 +190,13 @@ pub struct Eversense<Io: E3Io> {
     pub tx: [u8; TX_MAX],
     pub tx_len: usize,
     pub mtu: u16,
+    pub connected: bool,
+    pub subscribed: bool,
+    pub signal_loss: bool,
+    pub advertising: bool,
+    pub keepalive_due: bool,
+    pub last_keepalive: i64,
+    pub wave_t0: i64, // -1 until the first reading after the glucose was set
 }
 
 impl<Io: E3Io> Eversense<Io> {
@@ -162,11 +211,171 @@ impl<Io: E3Io> Eversense<Io> {
             tx: [0u8; TX_MAX],
             tx_len: 0,
             mtu: 23, // BLE's default ATT MTU until the peer negotiates one
+            connected: false,
+            subscribed: false,
+            signal_loss: false,
+            advertising: false,
+            keepalive_due: false,
+            last_keepalive: 0,
+            wave_t0: -1,
         }
     }
 
     pub fn now_tx(&self) -> i64 {
         self.io.now() + i64::from(self.st.clock_offset)
+    }
+
+    pub fn may_push(&self) -> bool {
+        self.connected && self.subscribed
+    }
+
+    fn advertise(&mut self, on: bool) {
+        if on == self.advertising {
+            return;
+        }
+        self.advertising = on;
+        let mut name = [0u8; 1 + E3_SERIAL_LEN];
+        name[0] = b'D';
+        name[1..].copy_from_slice(&self.st.serial[..E3_SERIAL_LEN]);
+        self.io
+            .advertise(on, core::str::from_utf8(&name).unwrap_or(""), &self.st.addr);
+    }
+
+    // A connection ends the advertising set and any queued traffic.
+    pub fn on_connect(&mut self) {
+        self.connected = true;
+        self.subscribed = false;
+        self.mtu = 23;
+        self.keepalive_due = false;
+        self.tx_len = 0;
+        self.advertise(false);
+        self.io.log("phone connected");
+    }
+
+    pub fn on_disconnect(&mut self) {
+        if !self.connected {
+            return;
+        }
+        self.connected = false;
+        self.subscribed = false;
+        self.tx_len = 0;
+        self.io.log("phone disconnected");
+        self.tick();
+    }
+
+    pub fn on_subscribe(&mut self, on: bool) {
+        self.subscribed = on;
+        self.io
+            .log(&format!("notifications {}", if on { "on" } else { "off" }));
+    }
+
+    // Signal loss keeps the readings coming; the radio goes quiet until it ends.
+    pub fn set_signal_loss(&mut self, lost: bool) {
+        self.signal_loss = lost;
+        if lost && self.connected {
+            self.io.disconnect();
+        }
+        self.tick();
+    }
+
+    // The panel's glucose: readings centre on it and the wave starts over.
+    pub fn set_glucose(&mut self, glucose: u16, trend: i8) {
+        self.st.glucose = glucose.clamp(40, 400);
+        self.st.trend = trend;
+        self.wave_t0 = -1;
+    }
+
+    pub fn add_reading(&mut self, glucose: u16) {
+        let prev = self.st.records.last().copied();
+        let mut t = self.now_tx();
+        if let Some(p) = prev {
+            if t <= p.t {
+                t = p.t + 1; // never before the last one's, whatever the clock did
+            }
+        }
+        self.st.last_rec += 1;
+        self.st.records.push(E3Record {
+            rec: self.st.last_rec,
+            t,
+            glucose,
+            trend: prev.map_or(EV_TREND_FLAT, |p| trend_of(p.glucose, glucose)),
+        });
+        if self.st.records.len() > EV_STORE {
+            self.st.records.copy_within(1.., 0);
+            self.st.records.pop();
+        }
+        if self.may_push() {
+            self.keepalive_due = true;
+        }
+    }
+
+    // The radio side: the advertising set and the keep-alive timer.
+    pub fn tick(&mut self) {
+        self.advertise(!self.connected && !self.signal_loss);
+        let now = self.now_tx();
+        if self.may_push() && now - self.last_keepalive >= EV_KEEPALIVE_EVERY {
+            self.keepalive_due = true;
+        }
+    }
+
+    // Make the reading that is due on the five-minute schedule.
+    pub fn poll(&mut self) {
+        let now = self.now_tx();
+        if now - self.st.activated >= EV_E3_SESSION {
+            return; // the session is over; the radio keeps running
+        }
+        let n = if now > self.st.activated {
+            ((now - self.st.activated) / READING_INTERVAL) as u32
+        } else {
+            0
+        };
+        if self.st.next_reading > n + 1 {
+            // A slot ahead of the clock — a save from another interval, or the
+            // clock moved back: the reading is due now, not hours away.
+            self.io.log(&format!(
+                "next reading was due at slot {}, now at {}: resetting",
+                self.st.next_reading, n
+            ));
+            self.st.next_reading = n;
+        }
+        if self.st.records.is_empty() || n >= self.st.next_reading {
+            let g = self.reading(n);
+            self.add_reading(g);
+            self.st.next_reading = n + 1;
+        }
+    }
+
+    fn reading(&mut self, n: u32) -> u16 {
+        if self.st.trend == 0 {
+            return self.st.glucose;
+        }
+        let t = self.st.activated + i64::from(n) * READING_INTERVAL;
+        if self.wave_t0 < 0 {
+            self.wave_t0 = t; // the wave starts at the first reading after the set
+        }
+        let slope = f64::from(self.st.trend) / 10.0; // mg/dL per minute
+        let w = 2.0 * core::f64::consts::PI / WAVE_PERIOD;
+        let amp = libm::fabs(slope) / (w * 60.0);
+        let ph = w * (t - self.wave_t0) as f64;
+        let g = libm::round(
+            f64::from(self.st.glucose) + (if slope >= 0.0 { amp } else { -amp }) * libm::sin(ph),
+        ) as i32;
+        g.clamp(40, 400) as u16
+    }
+}
+
+fn trend_of(prev: u16, now: u16) -> u8 {
+    let d = i32::from(now) - i32::from(prev);
+    if d <= -10 {
+        EV_TREND_DOWN_FAST
+    } else if d <= -5 {
+        EV_TREND_DOWN
+    } else if d < 5 {
+        EV_TREND_FLAT
+    } else if d < 10 {
+        EV_TREND_UP
+    } else {
+        EV_TREND_UP_FAST
     }
 }
 

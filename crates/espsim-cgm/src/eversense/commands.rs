@@ -55,11 +55,19 @@ impl<Io: E3Io> Eversense<Io> {
         }
     }
 
-    /// Hand the queued answer to the radio and clear the queue.
+    /// Hand the queued answer — or a due keep-alive push — to the radio.
     pub fn service(&mut self) {
         if self.tx_len != 0 {
             self.io.send(&self.tx[..self.tx_len]);
             self.tx_len = 0;
+            return;
+        }
+        if self.keepalive_due && self.may_push() {
+            self.keepalive_due = false;
+            self.last_keepalive = self.now_tx();
+            let mut pkt = [0u8; TX_MAX];
+            let n = codec::keepalive(&mut pkt);
+            self.io.send(&pkt[..n]);
         }
     }
 
@@ -115,11 +123,46 @@ impl<Io: E3Io> Eversense<Io> {
                 ));
                 codec::append_crc(&mut self.tx, 1)
             }
-            CMD_CURRENT_GLUCOSE => codec::append_crc(&mut self.tx, 14),
-            CMD_GLUCOSE_RANGE => codec::append_crc(&mut self.tx, 7),
+            CMD_CURRENT_GLUCOSE => {
+                if let Some(r) = self.st.records.last() {
+                    self.tx[1..4].copy_from_slice(&r.rec.to_le_bytes()[..3]);
+                    let mut dt = [0u8; 4];
+                    codec::put_datetime(&mut dt, r.t);
+                    self.tx[4..8].copy_from_slice(&dt);
+                    self.tx[9..11].copy_from_slice(&r.glucose.to_le_bytes());
+                    self.tx[13] = r.trend;
+                }
+                codec::append_crc(&mut self.tx, 14)
+            }
+            CMD_GLUCOSE_RANGE => {
+                let (first, last) = match (self.st.records.first(), self.st.records.last()) {
+                    (Some(f), Some(l)) => (f.rec, l.rec),
+                    _ => (0, 0),
+                };
+                self.tx[1..4].copy_from_slice(&first.to_le_bytes()[..3]);
+                self.tx[4..7].copy_from_slice(&last.to_le_bytes()[..3]);
+                codec::append_crc(&mut self.tx, 7)
+            }
             CMD_BG_RANGE => codec::append_crc(&mut self.tx, 5),
-            // The empty set knows no record.
-            CMD_GLUCOSE_LOG => error(&mut self.tx, cmd, ERR_INVALID_LENGTH),
+            // The kit sends the record index twice; only the first counts.
+            CMD_GLUCOSE_LOG => {
+                let found = if an >= 3 {
+                    self.st.record(get24(a))
+                } else {
+                    None
+                };
+                match found {
+                    Some(r) => {
+                        self.tx[1..4].copy_from_slice(&r.rec.to_le_bytes()[..3]);
+                        let mut dt = [0u8; 4];
+                        codec::put_datetime(&mut dt, r.t);
+                        self.tx[4..8].copy_from_slice(&dt);
+                        self.tx[8..10].copy_from_slice(&r.glucose.to_le_bytes());
+                        codec::append_crc(&mut self.tx, 10)
+                    }
+                    None => error(&mut self.tx, cmd, ERR_INVALID_LENGTH),
+                }
+            }
             CMD_ALERTS_STATUS => codec::append_crc(&mut self.tx, 14),
             CMD_CALIBRATE => {
                 if an < 10 {

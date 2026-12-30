@@ -11,7 +11,10 @@
 #![cfg(feature = "eversense")]
 
 use espsim_cgm::eversense::codec;
-use espsim_cgm::eversense::{E3Io, E3State, Eversense, E3_SERIAL_LEN};
+use espsim_cgm::eversense::{
+    E3Io, E3State, Eversense, E3_SERIAL_LEN, EV_E3_SESSION, EV_STORE, EV_TREND_DOWN,
+    EV_TREND_DOWN_FAST, EV_TREND_FLAT, EV_TREND_UP, EV_TREND_UP_FAST,
+};
 
 // BinaryOperations.generateChecksumCRC16, written the way the kit writes it:
 // bit by bit, MSB first, xor the 0x1021 polynomial (4129) on each set bit.
@@ -105,6 +108,7 @@ struct MockIo {
     now: i64,
     sent: Vec<Vec<u8>>,
     logs: Vec<String>,
+    advertises: Vec<(bool, String)>,
 }
 
 impl E3Io for MockIo {
@@ -114,6 +118,10 @@ impl E3Io for MockIo {
 
     fn now(&self) -> i64 {
         self.now
+    }
+
+    fn advertise(&mut self, on: bool, name: &str, _addr: &[u8; 6]) {
+        self.advertises.push((on, name.to_string()));
     }
 
     fn log(&mut self, msg: &str) {
@@ -127,9 +135,17 @@ fn fresh(seed: u64) -> Eversense<MockIo> {
             now: NOW,
             sent: vec![],
             logs: vec![],
+            advertises: vec![],
         },
         seed,
     )
+}
+
+// The C fresh_model: a fresh transmitter, connected and subscribed.
+fn connected(ev: &mut Eversense<MockIo>) {
+    ev.tick();
+    ev.on_connect();
+    ev.on_subscribe(true);
 }
 
 #[derive(Debug)]
@@ -534,4 +550,229 @@ fn sync_registers(ev: &mut Eversense<MockIo>) {
     reg(ev, 0x2D, 0x08B2, &[0x90, 0x01]);
     assert_eq!(ev.st.disconnect_secs, 400);
     assert_eq!(le16(&reg(ev, 0x2C, 0x08B2, &[]), 3), 400);
+}
+
+// The E3 glucose path end to end: the range empty and filled, the current
+// glucose with its trend, every record of the range, the unknown-record
+// error, and the keep-alive pushes.
+#[test]
+fn test_e3_glucose() {
+    let mut ev = fresh(42);
+    connected(&mut ev);
+
+    // The empty set: six payload bytes, last record number 0.
+    let d = data(ask(&mut ev, &[0x0E], 0x8E));
+    assert_eq!(d.len(), 6);
+    assert_eq!(le24(&d, 3), 0);
+
+    let g = [100u16, 104, 111, 125];
+    for &value in &g {
+        ev.io.now += 300;
+        ev.add_reading(value);
+    }
+
+    // Current glucose: the last record — datetime, glucose, trend.
+    let d = data(ask(&mut ev, &[0x08], 0x88));
+    assert!(d.len() >= 13);
+    assert_eq!(le16(&d, 8), 125);
+    assert_eq!(d[12], EV_TREND_UP_FAST);
+    assert_eq!(codec::get_datetime(&dt4(&d[3..7])), Some(ev.io.now));
+
+    // Range: the first and last record numbers.
+    let d = data(ask(&mut ev, &[0x0E], 0x8E));
+    assert_eq!(d.len(), 6);
+    let from = le24(&d, 0);
+    let to = le24(&d, 3);
+    assert_eq!((from, to), (1, 4));
+
+    // Each record of the range, asked by its index twice.
+    for i in from..=to {
+        let q = [0x70, i as u8, 0, 0, i as u8, 0, 0];
+        let d = data(ask(&mut ev, &q, 0xF0));
+        assert!(d.len() >= 9);
+        assert_eq!(le24(&d, 0), i);
+        assert_eq!(le16(&d, 7), g[i as usize - 1]);
+        let r = ev.st.record(i).unwrap();
+        assert_eq!(codec::get_datetime(&dt4(&d[3..7])), Some(r.t));
+    }
+
+    // The set knows no record 9.
+    assert_eq!(err_code(ask(&mut ev, &[0x70, 9, 0, 0, 9, 0, 0], 0xF0)), 5);
+
+    // The keep-alive goes out with each reading and once a minute.
+    ev.io.sent.clear();
+    ev.io.now += 300;
+    ev.add_reading(130);
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 1);
+    assert_eq!(ev.io.sent[0][0], 0x50);
+    assert_eq!(ev.io.sent[0].len(), 3);
+    ev.io.now += 60;
+    ev.tick();
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 2);
+    assert_eq!(ev.io.sent[1][0], 0x50);
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 2); // nothing else is due
+                                     // E3 alarms are status flags, not pushes: the status answer is the only packet.
+    let d = data(ask(&mut ev, &[0x10], 0x90));
+    assert_eq!(d.len(), 13);
+    assert_eq!(ev.io.sent.len(), 3);
+}
+
+// The 144-record ring: overflow drops the oldest, numbering continues.
+#[test]
+fn test_e3_ring() {
+    let mut ev = fresh(7);
+    for i in 0..145 {
+        ev.io.now += 300;
+        ev.add_reading(100 + i as u16);
+    }
+    assert_eq!(ev.st.records.len(), EV_STORE);
+    assert_eq!(ev.st.last_rec, 145);
+    assert_eq!(ev.st.records[0].rec, 2);
+    assert_eq!(ev.st.records.last().unwrap().rec, 145);
+    let d = data(ask(&mut ev, &[0x0E], 0x8E));
+    assert_eq!(le24(&d, 0), 2);
+    assert_eq!(le24(&d, 3), 145);
+    assert_eq!(err_code(ask(&mut ev, &[0x70, 1, 0, 0, 1, 0, 0], 0xF0)), 5);
+    let d = data(ask(&mut ev, &[0x70, 2, 0, 0, 2, 0, 0], 0xF0));
+    assert_eq!(le24(&d, 0), 2);
+    assert_eq!(le16(&d, 7), 101);
+}
+
+// A saved next-reading slot far ahead of the clock is reset; a reading is
+// never stamped earlier than the last one.
+#[test]
+fn test_e3_schedule_reset() {
+    let mut ev = fresh(11);
+    ev.st.next_reading = 1000;
+    ev.poll();
+    assert_eq!(ev.st.records.len(), 1);
+    assert_eq!(ev.st.next_reading, 1);
+    assert!(ev.io.logs.iter().any(|l| l.contains("resetting")));
+
+    ev.io.now += 600;
+    ev.add_reading(100);
+    ev.io.now -= 900; // the clock moves back before the first reading
+    ev.add_reading(101);
+    assert_eq!(ev.st.records.last().unwrap().t, NOW + 601);
+}
+
+// Signal loss: readings keep coming, the radio goes off and back on.
+#[test]
+fn test_e3_signal_loss() {
+    let mut ev = fresh(13);
+    ev.tick();
+    assert!(ev.advertising);
+    ev.set_signal_loss(true);
+    assert!(!ev.advertising);
+    for _ in 0..2 {
+        ev.io.now += 300;
+        ev.poll();
+    }
+    assert_eq!(ev.st.records.len(), 2);
+    ev.set_signal_loss(false);
+    assert!(ev.advertising);
+    let name = format!(
+        "D{}",
+        core::str::from_utf8(&ev.st.serial[..E3_SERIAL_LEN]).unwrap()
+    );
+    assert!(ev.io.advertises.contains(&(true, name.clone())));
+    assert!(ev.io.advertises.contains(&(false, name)));
+}
+
+// Past 180 days the session is over: no more readings.
+#[test]
+fn test_e3_session() {
+    let mut ev = fresh(17);
+    ev.io.now = NOW + EV_E3_SESSION - 300;
+    ev.poll();
+    assert_eq!(ev.st.records.len(), 1);
+    ev.io.now = NOW + EV_E3_SESSION;
+    ev.poll();
+    ev.io.now += 86_400;
+    ev.poll();
+    assert_eq!(ev.st.records.len(), 1);
+}
+
+// The trend arrows: every threshold boundary of the change since the
+// previous record; the first record is flat.
+#[test]
+fn test_e3_trend() {
+    let cases = [
+        (200u16, 189, EV_TREND_DOWN_FAST),
+        (200, 190, EV_TREND_DOWN_FAST),
+        (200, 191, EV_TREND_DOWN),
+        (200, 194, EV_TREND_DOWN),
+        (200, 195, EV_TREND_DOWN),
+        (200, 196, EV_TREND_FLAT),
+        (200, 200, EV_TREND_FLAT),
+        (200, 204, EV_TREND_FLAT),
+        (200, 205, EV_TREND_UP),
+        (200, 209, EV_TREND_UP),
+        (200, 210, EV_TREND_UP_FAST),
+        (200, 211, EV_TREND_UP_FAST),
+    ];
+    for &(prev, now, want) in &cases {
+        let mut ev = fresh(19);
+        ev.add_reading(prev);
+        assert_eq!(ev.st.records[0].trend, EV_TREND_FLAT);
+        ev.add_reading(now);
+        assert_eq!(ev.st.records[1].trend, want);
+    }
+}
+
+// The glucose source: a set value, plus a slow sine around it when a trend
+// is set — one cycle an hour, peaking a quarter-hour after the wave starts.
+#[test]
+fn test_e3_glucose_source() {
+    let mut ev = fresh(23);
+    ev.set_glucose(150, 0);
+    ev.poll();
+    assert_eq!(ev.st.records[0].glucose, 150);
+
+    ev.set_glucose(120, 2);
+    ev.io.now += 300;
+    ev.poll();
+    assert_eq!(ev.st.records[1].glucose, 120);
+    ev.io.now += 900;
+    ev.poll();
+    assert_eq!(ev.st.records[2].glucose, 122);
+    ev.io.now += 1800;
+    ev.poll();
+    assert_eq!(ev.st.records[3].glucose, 118);
+}
+
+// Keep-alive gating: pushes only while connected and subscribed; a new
+// connection clears the queued push.
+#[test]
+fn test_e3_keepalive_gating() {
+    // Not connected: a reading stores, nothing goes out.
+    let mut ev = fresh(29);
+    ev.add_reading(100);
+    ev.service();
+    assert!(ev.io.sent.is_empty());
+
+    // Connected but not subscribed: still nothing.
+    ev.on_connect();
+    ev.add_reading(101);
+    ev.service();
+    assert!(ev.io.sent.is_empty());
+
+    // Subscribed: the next reading pushes, and the minute timer takes over.
+    ev.on_subscribe(true);
+    ev.add_reading(102);
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 1);
+    assert_eq!(ev.io.sent[0][0], 0x50);
+    ev.io.now += 60;
+    ev.tick();
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 2);
+
+    ev.on_connect();
+    assert!(!ev.keepalive_due);
+    ev.service();
+    assert_eq!(ev.io.sent.len(), 2);
 }
