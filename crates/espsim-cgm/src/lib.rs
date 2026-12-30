@@ -17,6 +17,8 @@ pub mod air_adc_table;
 #[cfg(feature = "air-replay")]
 pub mod air_replay;
 pub mod cgm;
+#[cfg(feature = "eversense")]
+pub mod eversense;
 #[cfg(feature = "person")]
 pub mod person;
 

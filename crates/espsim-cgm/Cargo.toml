@@ -11,6 +11,7 @@ dexcom = []
 person = []
 air = []
 air-replay = ["air"]
+eversense = []
 
 [dependencies]
 espsim-crypto = { path = "../espsim-crypto" }
