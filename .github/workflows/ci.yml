@@ -84,6 +84,7 @@ jobs:
       - run: cargo fmt --check
         working-directory: firmware
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p espsim-cgm --features eversense --all-targets --locked -- -D warnings
 
   host-tests:
     name: Host tests
@@ -93,6 +94,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - run: cargo test -p espsim-cgm --features eversense --locked
 
   tandem-against-faketandem:
     name: Tandem pump against faketandem

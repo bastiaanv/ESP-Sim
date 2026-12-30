@@ -13,7 +13,6 @@ use super::registers;
 use super::{E3Io, E3State, Eversense, E3_SERIAL_LEN, TX_MAX};
 
 const MTU_MAX: u16 = 517;
-// The error answer's type byte.
 const ERROR_TYPE: u8 = 0x80;
 
 const CMD_PING: u8 = 0x01;
@@ -37,7 +36,7 @@ const CMD_EXIT_DIAG: u8 = 0x77;
 
 impl<Io: E3Io> Eversense<Io> {
     /// Feed one request write; exactly one answer is queued for the next
-    /// service() (C: e3_on_write).
+    /// service().
     pub fn on_write(&mut self, req: &[u8]) {
         if self.tx_len != 0 {
             self.io
@@ -116,7 +115,6 @@ impl<Io: E3Io> Eversense<Io> {
                 ));
                 codec::append_crc(&mut self.tx, 1)
             }
-            // The record ring arrives in a later milestone; an empty set answers zeros.
             CMD_CURRENT_GLUCOSE => codec::append_crc(&mut self.tx, 14),
             CMD_GLUCOSE_RANGE => codec::append_crc(&mut self.tx, 7),
             CMD_BG_RANGE => codec::append_crc(&mut self.tx, 5),

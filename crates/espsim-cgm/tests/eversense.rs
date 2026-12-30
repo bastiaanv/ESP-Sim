@@ -1,7 +1,10 @@
-//! Host tests for the simulated Senseonics Eversense E3 transmitter.
-//! Ported from `test/host/test_eversense.c`. The harness below is the
-//! EversenseKit side: its CRC, date packing and ask() do not reuse the
-//! crate's codec.
+//! Host tests for the simulated Senseonics Eversense E3 transmitter. The
+//! harness below is the EversenseKit side: its CRC, date packing and ask()
+//! do not reuse the crate's codec.
+//!
+//! TEST EQUIPMENT ONLY: the glucose readings are made up. Never let an app
+//! that controls a real pump or pod read them. "Eversense" is Senseonics'
+//! trademark; this is an independent tool.
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 

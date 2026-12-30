@@ -47,8 +47,6 @@ pub struct E3State {
     pub calibrations: u16,
     pub last_cal_t: u32,
     pub last_cal: u16,
-    // Seam — the next milestone adds the 144-entry record ring (oldest first)
-    // and the last-record number here.
 }
 
 #[derive(Clone, Copy, Debug)]
