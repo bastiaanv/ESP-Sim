@@ -121,6 +121,7 @@ impl<Io: E3Io> Eversense<Io> {
                     "transmitter clock set: {:+} s from the board's, zone {:+} min",
                     self.st.clock_offset, self.st.tz_offset
                 ));
+                self.save();
                 codec::append_crc(&mut self.tx, 1)
             }
             CMD_CURRENT_GLUCOSE => {
@@ -174,6 +175,7 @@ impl<Io: E3Io> Eversense<Io> {
                 self.st.last_cal = u16::from_le_bytes([a[8], a[9]]);
                 self.io
                     .log(&format!("calibration: {} mg/dL", self.st.last_cal));
+                self.save();
                 codec::append_crc(&mut self.tx, 1)
             }
             CMD_READ_1 | CMD_READ_2 | CMD_READ_4 => {
@@ -210,6 +212,7 @@ impl<Io: E3Io> Eversense<Io> {
                         .log(&format!("E3 write of register 0x{addr:04x}: unknown"));
                     return error(&mut self.tx, cmd, ERR_INVALID_COMMAND);
                 }
+                self.save();
                 self.tx[1..4].copy_from_slice(&a[..3]);
                 codec::append_crc(&mut self.tx, 4)
             }

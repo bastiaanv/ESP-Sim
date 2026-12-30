@@ -8,7 +8,10 @@
 
 pub mod codec;
 pub mod commands;
+pub mod persist;
 pub mod registers;
+
+pub use persist::{decode_state, encode_state, E3_STATE_VERSION};
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -30,7 +33,7 @@ pub const EV_TREND_UP_FAST: u8 = 16;
 // The glucose wave completes one cycle an hour.
 const WAVE_PERIOD: f64 = 3600.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct E3Record {
     pub rec: u32,
     pub t: i64,
@@ -38,7 +41,7 @@ pub struct E3Record {
     pub trend: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct E3State {
     pub serial: [u8; E3_SERIAL_LEN + 1],
     pub sensor_id: [u8; E3_SENSOR_ID_LEN],
@@ -181,6 +184,9 @@ pub trait E3Io {
     fn disconnect(&mut self) {}
     fn advertise(&mut self, _on: bool, _name: &str, _addr: &[u8; 6]) {}
     fn log(&mut self, _msg: &str) {}
+    // The versioned state blob after a change; the default lets the core run
+    // without persistence.
+    fn save(&mut self, _blob: &[u8]) {}
 }
 
 pub struct Eversense<Io: E3Io> {
@@ -219,6 +225,23 @@ impl<Io: E3Io> Eversense<Io> {
             last_keepalive: 0,
             wave_t0: -1,
         }
+    }
+
+    /// Rebuild from a stored blob. A blob of another version, another size, or
+    /// corrupt content is discarded and a fresh sensor takes its place — and
+    /// is saved, as C's ev_new_sensor does.
+    pub fn restore(io: Io, blob: &[u8], seed: u64) -> Self {
+        let mut ev = Self::new(io, seed);
+        match persist::decode_state(blob) {
+            Some(st) => ev.st = st,
+            None => ev.save(),
+        }
+        ev
+    }
+
+    fn save(&mut self) {
+        let blob = persist::encode_state(&self.st);
+        self.io.save(&blob);
     }
 
     pub fn now_tx(&self) -> i64 {
@@ -283,6 +306,7 @@ impl<Io: E3Io> Eversense<Io> {
         self.st.glucose = glucose.clamp(40, 400);
         self.st.trend = trend;
         self.wave_t0 = -1;
+        self.save();
     }
 
     pub fn add_reading(&mut self, glucose: u16) {
@@ -304,6 +328,7 @@ impl<Io: E3Io> Eversense<Io> {
             self.st.records.copy_within(1.., 0);
             self.st.records.pop();
         }
+        self.save();
         if self.may_push() {
             self.keepalive_due = true;
         }
@@ -340,8 +365,10 @@ impl<Io: E3Io> Eversense<Io> {
         }
         if self.st.records.is_empty() || n >= self.st.next_reading {
             let g = self.reading(n);
-            self.add_reading(g);
+            // The save inside add_reading must see the advanced slot, or a
+            // reboot at the same slot stores the reading twice.
             self.st.next_reading = n + 1;
+            self.add_reading(g);
         }
     }
 

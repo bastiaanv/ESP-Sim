@@ -12,8 +12,8 @@
 
 use espsim_cgm::eversense::codec;
 use espsim_cgm::eversense::{
-    E3Io, E3State, Eversense, E3_SERIAL_LEN, EV_E3_SESSION, EV_STORE, EV_TREND_DOWN,
-    EV_TREND_DOWN_FAST, EV_TREND_FLAT, EV_TREND_UP, EV_TREND_UP_FAST,
+    encode_state, E3Io, E3State, Eversense, Rng, E3_SERIAL_LEN, E3_STATE_VERSION, EV_E3_SESSION,
+    EV_STORE, EV_TREND_DOWN, EV_TREND_DOWN_FAST, EV_TREND_FLAT, EV_TREND_UP, EV_TREND_UP_FAST,
 };
 
 // BinaryOperations.generateChecksumCRC16, written the way the kit writes it:
@@ -109,6 +109,7 @@ struct MockIo {
     sent: Vec<Vec<u8>>,
     logs: Vec<String>,
     advertises: Vec<(bool, String)>,
+    saves: Vec<Vec<u8>>,
 }
 
 impl E3Io for MockIo {
@@ -127,18 +128,24 @@ impl E3Io for MockIo {
     fn log(&mut self, msg: &str) {
         self.logs.push(msg.to_string());
     }
+
+    fn save(&mut self, blob: &[u8]) {
+        self.saves.push(blob.to_vec());
+    }
+}
+
+fn mock_io(now: i64) -> MockIo {
+    MockIo {
+        now,
+        sent: vec![],
+        logs: vec![],
+        advertises: vec![],
+        saves: vec![],
+    }
 }
 
 fn fresh(seed: u64) -> Eversense<MockIo> {
-    Eversense::new(
-        MockIo {
-            now: NOW,
-            sent: vec![],
-            logs: vec![],
-            advertises: vec![],
-        },
-        seed,
-    )
+    Eversense::new(mock_io(NOW), seed)
 }
 
 // The C fresh_model: a fresh transmitter, connected and subscribed.
@@ -775,4 +782,156 @@ fn test_e3_keepalive_gating() {
     assert!(!ev.keepalive_due);
     ev.service();
     assert_eq!(ev.io.sent.len(), 2);
+}
+
+// A full sensor — settings written over the wire, a calibration, the clock,
+// a ring past its capacity, the panel glucose — restores field for field.
+#[test]
+fn test_e3_state_round_trip() {
+    let mut ev = fresh(42);
+    reg(&mut ev, 0x2B, 0x0902, &[0]); // vibrate off
+    reg(&mut ev, 0x2D, 0x08B2, &[0x90, 0x01]); // BLE disconnect 400 s
+    reg(&mut ev, 0x2D, 0x1102, &[71, 0]); // low target
+    reg(&mut ev, 0x2B, 0x1012, &[30]); // rate of rise
+    reg(&mut ev, 0x2F, 0x0B4B, &[1, 0, 0, 8]); // app version
+    let mut cal = vec![0x3C];
+    cal.extend_from_slice(&kit_datetime_bytes(NOW - 60));
+    cal.extend_from_slice(&kit_datetime_bytes(NOW));
+    cal.extend_from_slice(&[112, 0, 0, 0, 0x55]);
+    ask(&mut ev, &cal, 0xBC);
+    let mut set = vec![0x07];
+    set.extend_from_slice(&kit_datetime_bytes(NOW + 90));
+    set.extend_from_slice(&kit_time_bytes(5, 30));
+    set.push(255);
+    ask(&mut ev, &set, 0x87);
+    for i in 0..150 {
+        ev.io.now += 300;
+        ev.add_reading(100 + i as u16);
+    }
+    ev.set_glucose(150, -2);
+
+    let blob = ev.io.saves.last().cloned().unwrap();
+    assert_eq!(blob[0], E3_STATE_VERSION);
+
+    let mut back = Eversense::restore(mock_io(NOW), &blob, 42);
+    assert_eq!(back.st, ev.st);
+    assert_eq!(encode_state(&back.st), blob);
+    assert!(back.io.saves.is_empty()); // a good blob is not a change
+    let d = data(ask(&mut back, &[0x01], 0x81));
+    assert_eq!(u32::from_le_bytes(dt4(&d)), serial_u32(&ev.st));
+}
+
+// Another version, another size, or corrupt content: a fresh sensor takes
+// the place and is saved over the bad blob, as C's ev_new_sensor does.
+#[test]
+fn test_e3_restore_bad_blob_makes_fresh() {
+    let mut ev = fresh(42);
+    ev.add_reading(110);
+    let blob = ev.io.saves.last().cloned().unwrap();
+
+    let mut wrong_version = blob.clone();
+    wrong_version[0] ^= 1;
+    let mut short = blob.clone();
+    short.truncate(short.len() - 1);
+    let mut long = blob.clone();
+    long.push(0xA5);
+    let mut flipped = blob.clone();
+    let mid = flipped.len() / 2;
+    flipped[mid] ^= 0x40;
+
+    let want = E3State::fresh(&mut Rng::new(43), NOW);
+    for bad in [&wrong_version, &short, &long, &flipped] {
+        let f = Eversense::restore(mock_io(NOW), bad, 43);
+        assert_eq!(f.st, want);
+        assert_ne!(f.st.serial, ev.st.serial);
+        assert_ne!(f.st.addr, ev.st.addr);
+        assert_eq!(f.io.saves.len(), 1);
+        assert_eq!(f.io.saves[0], encode_state(&want));
+    }
+}
+
+// Every C save site saves exactly once; rejected commands and reads never
+// save. C's ev_init does not save; only ev_new_sensor does.
+#[test]
+fn test_e3_saves_on_every_change() {
+    let mut ev = fresh(42);
+    assert!(ev.io.saves.is_empty());
+
+    // Register writes: one save each, only when the write takes.
+    reg(&mut ev, 0x2B, 0x0902, &[0]);
+    assert_eq!(ev.io.saves.len(), 1);
+    reg(&mut ev, 0x2D, 0x1102, &[71, 0]);
+    assert_eq!(ev.io.saves.len(), 2);
+    reg(&mut ev, 0x2F, 0x0B4B, &[1, 0, 0, 8]);
+    assert_eq!(ev.io.saves.len(), 3);
+    ask(&mut ev, &[0x2B, 0x34, 0x12, 0x00, 0x55], 0xAB); // unknown register
+    assert_eq!(ev.io.saves.len(), 3);
+
+    // Calibration and the clock; too-short forms are errors and save nothing.
+    ask(&mut ev, &[0x3C, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0xBC);
+    ask(&mut ev, &[0x07, 0, 0, 0, 0], 0x87);
+    assert_eq!(ev.io.saves.len(), 3);
+    let mut cal = vec![0x3C];
+    cal.extend_from_slice(&kit_datetime_bytes(NOW));
+    cal.extend_from_slice(&kit_datetime_bytes(NOW));
+    cal.extend_from_slice(&[112, 0, 0, 0, 0x55]);
+    ask(&mut ev, &cal, 0xBC);
+    assert_eq!(ev.io.saves.len(), 4);
+    let mut set = vec![0x07];
+    set.extend_from_slice(&kit_datetime_bytes(NOW));
+    set.extend_from_slice(&kit_time_bytes(0, 0));
+    set.push(0);
+    ask(&mut ev, &set, 0x87);
+    assert_eq!(ev.io.saves.len(), 5);
+
+    // A stored reading and the panel glucose.
+    ev.add_reading(110);
+    assert_eq!(ev.io.saves.len(), 6);
+    ev.set_glucose(140, 0);
+    assert_eq!(ev.io.saves.len(), 7);
+
+    // Reads: bonding, diagnostics, ping, clock, registers, glucose — none save.
+    for body in [
+        vec![0x69],
+        vec![0x76],
+        vec![0x77],
+        vec![0x01],
+        vec![0x19],
+        vec![0x2A, 0x06, 0x04, 0],
+        vec![0x08],
+        vec![0x0E],
+        vec![0x10],
+        vec![0x17],
+    ] {
+        ask(&mut ev, &body, body[0] | 0x80);
+    }
+    assert_eq!(ev.io.saves.len(), 7);
+}
+
+// The default store does nothing; every change still works without one.
+#[test]
+fn test_e3_runs_without_a_store() {
+    struct PlainIo {
+        now: i64,
+    }
+    impl E3Io for PlainIo {
+        fn send(&mut self, _data: &[u8]) {}
+        fn now(&self) -> i64 {
+            self.now
+        }
+    }
+    let mut ev = Eversense::new(PlainIo { now: NOW }, 31);
+    ev.on_connect();
+    ev.on_subscribe(true);
+    ev.on_write(&kit_seal(&[0x2B, 0x02, 0x09, 0x00, 0x00])); // vibrate off
+    ev.service();
+    ev.add_reading(110);
+    ev.set_glucose(140, 0);
+    ev.io = PlainIo { now: NOW + 300 };
+    ev.st.next_reading = 2; // the slot ahead: poll stores nothing new
+    ev.poll();
+    assert!(!ev.st.vibrate);
+    assert_eq!(ev.st.records.len(), 1);
+    assert_eq!(ev.st.records[0].glucose, 110);
+    assert_eq!(ev.st.glucose, 140);
 }
