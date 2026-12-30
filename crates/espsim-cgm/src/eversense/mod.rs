@@ -7,9 +7,13 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod codec;
+pub mod commands;
+pub mod registers;
 
 pub const E3_SERIAL_LEN: usize = 7;
 pub const E3_SENSOR_ID_LEN: usize = 10;
+// Largest E3 answer: 16 bytes.
+pub const TX_MAX: usize = 24;
 
 #[derive(Clone, Debug)]
 pub struct E3State {
@@ -143,6 +147,9 @@ pub struct Eversense<Io: E3Io> {
     pub st: E3State,
     pub io: Io,
     pub rng: Rng,
+    pub tx: [u8; TX_MAX],
+    pub tx_len: usize,
+    pub mtu: u16,
 }
 
 impl<Io: E3Io> Eversense<Io> {
@@ -150,7 +157,14 @@ impl<Io: E3Io> Eversense<Io> {
         let mut rng = Rng::new(seed);
         let now = io.now();
         let st = E3State::fresh(&mut rng, now);
-        Self { st, io, rng }
+        Self {
+            st,
+            io,
+            rng,
+            tx: [0u8; TX_MAX],
+            tx_len: 0,
+            mtu: 23, // BLE's default ATT MTU until the peer negotiates one
+        }
     }
 
     pub fn now_tx(&self) -> i64 {
