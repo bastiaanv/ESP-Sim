@@ -289,6 +289,11 @@ pub struct Air<'a> {
     pub guard_last: String,
     pub adv_lost_since: i64,
     pub hang_up: bool,
+    /// No value: the records from `err_from` up to `err_to` go out with an error in their error byte,
+    /// so a reader has no number for them. By number, so a record read again later says the same.
+    /// Not kept over a restart. `err_to` below `err_from`: none.
+    err_from: u32,
+    err_to: u32,
     pub burst: bool,
     pub last_bond: AirBond,
     pub last_bond_t: i64,
@@ -572,6 +577,8 @@ impl<'a> Air<'a> {
             guard_last: String::new(),
             adv_lost_since: 0,
             hang_up: true,
+            err_from: 1,
+            err_to: 0,
             burst: true,
             last_bond: AirBond::Ok,
             last_bond_t: 0,
@@ -695,11 +702,20 @@ impl<'a> Air<'a> {
         #[cfg(feature = "air-replay")]
         if let Some(rp) = self.replay_data.filter(|_| self.st.replay) {
             air_replay_frame(&self.st, rp, r, &mut f);
+            self.mark_no_value(r, &mut f);
             self.send(io, c, AirChr::Records, &f);
             return;
         }
         air_record_frame(&self.st, r, &mut f);
+        self.mark_no_value(r, &mut f);
         self.send(io, c, AirChr::Records, &f);
+    }
+
+    /// The error byte of a record made while the "no value" switch was on.
+    fn mark_no_value(&self, r: &AirRec, f: &mut [u8; AIR_RECORD_LEN]) {
+        if (self.err_from..=self.err_to).contains(&r.seq) {
+            f[2] = 1; // any code but 0 is "no value"
+        }
     }
 
     pub fn service(&mut self, io: &mut dyn AirIo) {
@@ -1506,6 +1522,29 @@ impl<'a> Air<'a> {
         ));
     }
 
+    /// Whether the records made now go out without a value.
+    pub fn no_value(&self) -> bool {
+        self.err_to == u32::MAX
+    }
+
+    /// Records without a value from the next one on (`on`), or with one again.
+    pub fn set_no_value(&mut self, io: &mut dyn AirIo, on: bool) {
+        if on == self.no_value() {
+            return;
+        }
+        if on {
+            self.err_from = self.st.last_seq + 1;
+            self.err_to = u32::MAX;
+        } else {
+            self.err_to = self.st.last_seq;
+        }
+        io.log(if on {
+            "records without a value: on, from the next one"
+        } else {
+            "records without a value: off"
+        });
+    }
+
     pub fn set_burst(&mut self, io: &mut dyn AirIo, on: bool) {
         self.burst = on;
         if on {
@@ -1685,7 +1724,7 @@ impl<'a> Air<'a> {
              \"stored\":{},\"firstSeq\":{},\"lastSeq\":{},\"clockSynced\":{},\"started\":{},\
              \"acceptStart\":{},\"acceptTime\":{},\"pushHeld\":{},\"handshakeResult\":{},\
              \"gap\":{},\"crcError\":{},\"ended\":{},\"guardCount\":{},\"guardLast\":\"{}\",\
-             \"replay\":{},\"replayAvailable\":{},\"replayRecords\":{},\"hangUp\":{},\
+             \"replay\":{},\"replayAvailable\":{},\"replayRecords\":{},\"hangUp\":{},\"noValue\":{},\
              \"burst\":{},\"burstSecond\":{},\"expected\":{},\"advertising\":{}}}",
             cstr(&st.serial),
             name,
@@ -1724,6 +1763,7 @@ impl<'a> Air<'a> {
             replay_avail,
             replay_records,
             self.hang_up,
+            self.no_value(),
             self.burst,
             air_burst_second(st),
             exp_json,

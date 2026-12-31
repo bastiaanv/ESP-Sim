@@ -605,6 +605,10 @@ mod inner {
                     b.air
                         .set_hang_up(&mut aio, json_util::j_bool(&v, "on").unwrap_or(true));
                 }
+                "airNoValue" => {
+                    b.air
+                        .set_no_value(&mut aio, json_util::j_bool(&v, "on").unwrap_or(false));
+                }
                 "airBurst" => {
                     b.air
                         .set_burst(&mut aio, json_util::j_bool(&v, "on").unwrap_or(true));
