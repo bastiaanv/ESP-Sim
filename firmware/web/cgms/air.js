@@ -15,6 +15,7 @@ function airBeh(done){ ['airSwIn','airHsIn','airAcceptStartIn','airAcceptTimeIn'
   cgmSend({command:'airBehaviour', sw:+$('airSwIn').value, handshakeResult:+$('airHsIn').value,
     acceptStart:$('airAcceptStartIn').checked, acceptTime:$('airAcceptTimeIn').checked, pushHeld:$('airPushIn').checked}, done); }
 $('airBehSet').onclick = ()=>airBeh('Behaviour applied');
+$('airNoValueIn').onchange = ()=>{ cgmEdited.airNoValueIn=false; cgmSend({command:'airNoValue', on:$('airNoValueIn').checked}, 'No value set'); };
 $('airHangUpIn').onchange = ()=>{ cgmEdited.airHangUpIn=false; cgmSend({command:'airHangUp', on:$('airHangUpIn').checked}, 'Hang-up set'); };
 $('airBurstIn').onchange = ()=>{ cgmEdited.airBurstIn=false; cgmSend({command:'airBurst', on:$('airBurstIn').checked}, 'Advertising set'); };
 ['airAcceptStartIn','airAcceptTimeIn','airPushIn'].forEach(i=>$(i).onchange=()=>airBeh('Behaviour applied'));
@@ -44,7 +45,7 @@ function showAir(a, now){
   const set=(id,v)=>{ if(!cgmEdited[id] && document.activeElement!==$(id)){ const e=$(id); if(e.type==='checkbox') e.checked=v; else e.value=v; } };
   set('airChangesIn', a.deviceChanges); set('airConnsIn', String(a.maxConns)); set('airPrevIn', a.refusePrevious); set('airSameIn', a.sameRepairCounts);
   set('airSwIn', a.sw.replace('.','')); set('airHsIn', String(a.handshakeResult)); set('airAcceptStartIn', a.acceptStart);
-  set('airAcceptTimeIn', a.acceptTime); set('airPushIn', a.pushHeld); set('airHangUpIn', a.hangUp); set('airBurstIn', a.burst); $('airBurstSec').textContent = a.burst ? '(at second '+a.burstSecond+')' : ''; set('airGapIn', a.gap); set('airCrcIn', a.crcError); set('airEndIn', a.ended);
+  set('airAcceptTimeIn', a.acceptTime); set('airPushIn', a.pushHeld); set('airHangUpIn', a.hangUp); set('airNoValueIn', a.noValue); set('airBurstIn', a.burst); $('airBurstSec').textContent = a.burst ? '(at second '+a.burstSecond+')' : ''; set('airGapIn', a.gap); set('airCrcIn', a.crcError); set('airEndIn', a.ended);
 }
 
 /* The simulated sensor's package code, to scan in an app's setup in place of

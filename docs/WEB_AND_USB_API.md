@@ -218,4 +218,4 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `cgmAnubis`: `{"command":"cgmAnubis","on":true|false}`
   - `cgmBattery`: `{"command":"cgmBattery","level":0..2}`
   - `cgmForceAdvertise`, `cgmStopAdvertise`, `cgmForceReading`, `cgmSkipWarmup`
-  - CareSens Air: `airPin` (`pin`), `airRules` (`deviceChanges`, `maxConns`, `refusePrevious`, `sameRepairCounts`), `airBehaviour` (`sw` 13..15, `handshakeResult` 0..3, `acceptStart`, `acceptTime`, `pushHeld`), `airSwitches` (`gap`, `crcError`, `ended`), `airKey` (`key` — 32 chars or 64 hex, empty clears), `airHangUp` (`on`), `airBurst` (`on`), `airForgetBond` (`resetChanges`), `airReset`.
+  - CareSens Air: `airPin` (`pin`), `airRules` (`deviceChanges`, `maxConns`, `refusePrevious`, `sameRepairCounts`), `airBehaviour` (`sw` 13..15, `handshakeResult` 0..3, `acceptStart`, `acceptTime`, `pushHeld`), `airSwitches` (`gap`, `crcError`, `ended`), `airKey` (`key` — 32 chars or 64 hex, empty clears), `airNoValue` (`on`: records go out with a device error), `airHangUp` (`on`), `airBurst` (`on`), `airForgetBond` (`resetChanges`), `airReset`.

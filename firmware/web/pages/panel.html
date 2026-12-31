@@ -110,7 +110,7 @@
             <option value="6">OK (6)</option>
             <option value="1">Stopped (1)</option>
             <option value="16">G6: session failed (16)</option>
-            <option value="18">G7: temporary sensor issue (18)</option>
+            <option value="18">G6 and G7: no value for now, "???" on a G6 (18)</option>
             <option value="25">G7: sensor failed (25)</option>
             <option value="24">G7: expired (24)</option>
           </select></div>
@@ -290,7 +290,7 @@ const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air'};
 let cgmEdited = {}, cgmStatus = null, cgmFetched = 0, cgmFetchedAt = 0;
 ['cgmGlucoseIn','cgmTrendIn','cgmStateIn','cgmBattery','g6Id','cgmSourceIn','cgmIsfIn','cgmIcrIn','cgmBasalIn',
  'airChangesIn','airConnsIn','airPrevIn','airSameIn','airSwIn','airHsIn','airAcceptStartIn','airAcceptTimeIn','airPushIn',
- 'airGapIn','airCrcIn','airEndIn','airHangUpIn','airBurstIn']
+ 'airGapIn','airCrcIn','airEndIn','airHangUpIn','airBurstIn','airNoValueIn']
   .forEach(id=>{ const e=$(id); if(e) e.oninput=()=>cgmEdited[id]=true; });
 
 async function cgmSend(body, done){

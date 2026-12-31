@@ -853,6 +853,36 @@ fn test_records() {
     assert_eq!(io.sent.len(), 0);
 }
 
+/// No value: the records made while the switch is on carry an error, the ones before and after don't,
+/// whenever they are read.
+#[test]
+fn test_no_value() {
+    let (mut a, mut io) = bonded();
+    add_readings(&mut a, &mut io, 1, 3, 110);
+    assert!(!a.no_value());
+    a.set_no_value(&mut io, true);
+    assert!(a.no_value());
+    assert!(a.status_json(&io).contains("\"noValue\":true"));
+    add_readings(&mut a, &mut io, 4, 5, 110);
+    a.set_no_value(&mut io, false);
+    assert!(!a.no_value());
+    add_readings(&mut a, &mut io, 6, 7, 110);
+    for _ in 0..2 {
+        io.clear();
+        write(&mut a, &mut io, 0, AirChr::Records, "c40100000000");
+        write(&mut a, &mut io, 0, AirChr::Records, "c501");
+        drain(&mut a, &mut io);
+        let errors: Vec<(u32, bool)> = io
+            .sent
+            .iter()
+            .filter(|(_, ch, p)| *ch == AirChr::Records && p.first() == Some(&0xc5))
+            .map(|(_, _, p)| (le32(&p[12..16]), p[2] != 0))
+            .collect();
+        let want: Vec<(u32, bool)> = (1..=7).map(|s| (s, s == 4 || s == 5)).collect();
+        assert_eq!(errors, want);
+    }
+}
+
 #[test]
 fn test_store_and_gaps() {
     let (mut a, mut io) = bonded();
