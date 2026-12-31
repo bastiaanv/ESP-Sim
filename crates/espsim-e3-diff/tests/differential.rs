@@ -2,7 +2,7 @@
 //! scripted request sequence with the same clock and the same random stream,
 //! and requires identical notification bytes.
 //!
-//! The sequences are the C harness's own (`test/host/test_eversense.c`):
+//! The sequences mirror the C harness's sync and glucose sequences:
 //! one sealed write, one service, exactly one notification per request.
 //!
 //! TEST EQUIPMENT ONLY: the glucose readings are made up. Never let an app
