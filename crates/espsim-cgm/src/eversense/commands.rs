@@ -38,6 +38,10 @@ impl<Io: E3Io> Eversense<Io> {
     /// Feed one request write; exactly one answer is queued for the next
     /// service().
     pub fn on_write(&mut self, req: &[u8]) {
+        // A write on a dead link, or an empty one, is ignored rather than answered.
+        if req.is_empty() || !self.connected {
+            return;
+        }
         if self.tx_len != 0 {
             self.io
                 .log("a request before the last answer went out: that answer is dropped");
@@ -57,6 +61,10 @@ impl<Io: E3Io> Eversense<Io> {
 
     /// Hand the queued answer — or a due keep-alive push — to the radio.
     pub fn service(&mut self) {
+        // Nothing goes out on a dead link or to an unsubscribed phone.
+        if !self.connected || !self.subscribed {
+            return;
+        }
         if self.tx_len != 0 {
             self.io.send(&self.tx[..self.tx_len]);
             self.tx_len = 0;
@@ -275,14 +283,17 @@ mod tests {
     }
 
     fn sim(now: i64) -> Eversense<TestIo> {
-        Eversense::new(
+        let mut ev = Eversense::new(
             TestIo {
                 now,
                 sent: Vec::new(),
                 logs: Vec::new(),
             },
             42,
-        )
+        );
+        ev.connected = true;
+        ev.subscribed = true;
+        ev
     }
 
     fn req(cmd: u8, args: &[u8]) -> Vec<u8> {
@@ -319,7 +330,10 @@ mod tests {
     #[test]
     fn short_request_is_error_five() {
         let mut ev = sim(1000);
-        for r in [vec![], vec![0x01], vec![0x01, 0x02]] {
+        ev.on_write(&[]);
+        ev.service();
+        assert!(ev.io.sent.is_empty()); // an empty write is ignored
+        for r in [vec![0x01], vec![0x01, 0x02]] {
             let cmd = r.first().copied().unwrap_or(0);
             ev.on_write(&r);
             ev.service();

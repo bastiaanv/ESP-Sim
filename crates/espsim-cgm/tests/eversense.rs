@@ -297,6 +297,7 @@ fn dt4(d: &[u8]) -> [u8; 4] {
 #[test]
 fn test_e3_sync() {
     let mut ev = fresh(42);
+    connected(&mut ev);
 
     // Save bonding: an empty data answer.
     assert!(data(ask(&mut ev, &[0x69], 0xE9)).is_empty());
@@ -631,6 +632,7 @@ fn test_e3_glucose() {
 #[test]
 fn test_e3_ring() {
     let mut ev = fresh(7);
+    connected(&mut ev);
     for i in 0..145 {
         ev.io.now += 300;
         ev.add_reading(100 + i as u16);
@@ -789,6 +791,7 @@ fn test_e3_keepalive_gating() {
 #[test]
 fn test_e3_state_round_trip() {
     let mut ev = fresh(42);
+    connected(&mut ev);
     reg(&mut ev, 0x2B, 0x0902, &[0]); // vibrate off
     reg(&mut ev, 0x2D, 0x08B2, &[0x90, 0x01]); // BLE disconnect 400 s
     reg(&mut ev, 0x2D, 0x1102, &[71, 0]); // low target
@@ -814,6 +817,7 @@ fn test_e3_state_round_trip() {
     assert_eq!(blob[0], E3_STATE_VERSION);
 
     let mut back = Eversense::restore(mock_io(NOW), &blob, 42);
+    connected(&mut back);
     assert_eq!(back.st, ev.st);
     assert_eq!(encode_state(&back.st), blob);
     assert!(back.io.saves.is_empty()); // a good blob is not a change
@@ -856,6 +860,7 @@ fn test_e3_restore_bad_blob_makes_fresh() {
 fn test_e3_saves_on_every_change() {
     let mut ev = fresh(42);
     assert!(ev.io.saves.is_empty());
+    connected(&mut ev);
 
     // Register writes: one save each, only when the write takes.
     reg(&mut ev, 0x2B, 0x0902, &[0]);
