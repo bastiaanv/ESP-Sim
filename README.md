@@ -16,6 +16,7 @@ A Rust rewrite of [nightscout/ESP-Sim](https://github.com/nightscout/ESP-Sim) ta
 | Sooil Dana-i | `pump-dana` | `crates/espsim-dana` | [DanaKit](https://github.com/bastiaanv/DanaKit) |
 | Dexcom G6 & G7 (+ virtual person) | `cgm-dexcom`, `cgm-person` | `crates/espsim-cgm` | [CGMBLEKit](https://github.com/LoopKit/CGMBLEKit) / [G7SensorKit](https://github.com/LoopKit/G7SensorKit) |
 | CareSens Air (+ replay) | `cgm-air`, `cgm-air-replay` | `crates/espsim-cgm` | [Juggluco](https://github.com/j-kaltes/Juggluco) |
+| Eversense E3 | `cgm-eversense` | `crates/espsim-cgm` | [EversenseKit](https://github.com/loopandlearn/EversenseKit) |
 
 See [docs/DEVICES.md](docs/DEVICES.md) for protocol details, pairing codes, limitations, and per-device APIs.
 

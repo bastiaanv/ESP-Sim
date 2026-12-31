@@ -153,6 +153,16 @@ pub fn estimate(cfg: &SimConfig) -> BudgetReport {
             });
         }
     }
+    if cfg.cgms.eversense {
+        // RAM: the 144-record glucose ring (~3.5 KB) plus state and the
+        // postcard persistence buffer; flash is the codec/command/register
+        // core with serde/postcard.
+        items.push(BudgetItem {
+            name: "Eversense E3",
+            flash_kb: 40,
+            ram_kb: 5,
+        });
+    }
     if cfg.features.display {
         items.push(BudgetItem {
             name: "SSD1306 72x40 OLED driver",

@@ -56,6 +56,9 @@ pub fn build_plan(cfg: &SimConfig) -> BuildPlan {
     if cfg.cgms.caresens_air && cfg.cgms.air_replay_path.is_some() {
         features.push("cgm-air-replay".into());
     }
+    if cfg.cgms.eversense {
+        features.push("cgm-eversense".into());
+    }
     if cfg.features.display {
         features.push("display".into());
     }

@@ -88,7 +88,7 @@ struct ConfigureArgs {
     /// Comma-separated pumps: dash,o5,ypso,medtrum,tandem,dana (or none)
     #[arg(long, default_value = "")]
     pumps: String,
-    /// Comma-separated CGMs: dexcom,person,air (or none)
+    /// Comma-separated CGMs: dexcom,person,air,eversense (or none)
     #[arg(long, default_value = "")]
     cgms: String,
     #[arg(long)]
@@ -301,7 +301,8 @@ fn main() -> Result<()> {
                         cfg.cgms.virtual_person = true;
                     }
                     "air" | "caresens-air" | "caresens_air" => cfg.cgms.caresens_air = true,
-                    other => bail!("unknown cgm '{other}' (expected dexcom,person,air)"),
+                    "eversense" | "e3" => cfg.cgms.eversense = true,
+                    other => bail!("unknown cgm '{other}' (expected dexcom,person,air,eversense)"),
                 }
             }
             cfg.cgms.air_replay_path = air_replay;
@@ -803,6 +804,45 @@ mod tests {
         assert!(SimConfig::presets()
             .iter()
             .any(|(name, _)| *name == "Dana-i + Dexcom (C3)"));
+    }
+
+    #[test]
+    fn eversense_feature_codegen_and_toml_compat() {
+        let cfg = SimConfig::preset_all_s3();
+        assert!(cfg.cgms.eversense);
+        assert!(cfg.cgms.any());
+
+        let s = toml::to_string_pretty(&cfg).unwrap();
+        let decoded: SimConfig = toml::from_str(&s).unwrap();
+        assert_eq!(decoded, cfg);
+
+        let plan = codegen::build_plan(&cfg);
+        assert!(plan.features.contains(&"cgm-eversense".to_string()));
+
+        let legacy_toml = s
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("eversense"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let legacy_decoded: SimConfig = toml::from_str(&legacy_toml).unwrap();
+        assert!(!legacy_decoded.cgms.eversense);
+
+        let mut c3 = SimConfig::preset_omnipod_dexcom_c3();
+        assert!(!c3.cgms.eversense);
+        c3.cgms.eversense = true;
+        assert_eq!(
+            codegen::build_plan(&c3).features,
+            vec![
+                "esp32c3",
+                "pump-dash",
+                "pump-o5",
+                "cgm-dexcom",
+                "cgm-person",
+                "cgm-eversense",
+                "display",
+                "usb-control"
+            ]
+        );
     }
 
     #[test]

@@ -161,6 +161,8 @@ pub struct CgmsConfig {
     pub virtual_person: bool,
     pub caresens_air: bool,
     #[serde(default)]
+    pub eversense: bool,
+    #[serde(default)]
     pub air_replay_path: Option<PathBuf>,
 }
 
@@ -170,6 +172,7 @@ impl Default for CgmsConfig {
             dexcom: true,
             virtual_person: true,
             caresens_air: true,
+            eversense: true,
             air_replay_path: None,
         }
     }
@@ -181,12 +184,13 @@ impl CgmsConfig {
             dexcom: false,
             virtual_person: false,
             caresens_air: false,
+            eversense: false,
             air_replay_path: None,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.dexcom || self.caresens_air
+        self.dexcom || self.caresens_air || self.eversense
     }
 }
 
@@ -297,6 +301,7 @@ impl SimConfig {
                 dexcom: true,
                 virtual_person: true,
                 caresens_air: false,
+                eversense: false,
                 air_replay_path: None,
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
@@ -316,6 +321,7 @@ impl SimConfig {
                 dexcom: true,
                 virtual_person: true,
                 caresens_air: false,
+                eversense: false,
                 air_replay_path: None,
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
@@ -335,6 +341,7 @@ impl SimConfig {
                 dexcom: true,
                 virtual_person: true,
                 caresens_air: false,
+                eversense: false,
                 air_replay_path: None,
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
@@ -354,6 +361,7 @@ impl SimConfig {
                 dexcom: false,
                 virtual_person: false,
                 caresens_air: true,
+                eversense: false,
                 air_replay_path: None,
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
@@ -370,6 +378,7 @@ impl SimConfig {
                 dexcom: true,
                 virtual_person: true,
                 caresens_air: true,
+                eversense: false,
                 air_replay_path: None,
             },
             features: FeaturesConfig::for_chip(Chip::Esp32C3),
@@ -650,7 +659,7 @@ impl SimConfig {
         }
 
         if self.cgms.virtual_person && !self.cgms.any() {
-            errors.push("virtual_person requires dexcom or caresens_air.".into());
+            errors.push("virtual_person requires dexcom, caresens_air or eversense.".into());
         }
 
         if self.pumps.omnipod5 && !self.pumps.dash {

@@ -34,12 +34,69 @@ fn gzip_bytes(raw: &[u8], dst: &Path) {
     fs::write(dst, gz).unwrap_or_else(|e| panic!("failed to write {}: {e}", dst.display()));
 }
 
+// A stale sdkconfig with the defer option on makes NimBLE hold a central's ATT
+// requests until its connect event and drop them when the features read fails;
+// fail the build instead of shipping an unpairable board. IDF v5.5's Kconfig
+// no longer defines the symbol, so the generated sdkconfig cannot carry it —
+// check the defaults files too, where a =y would be a live regression.
+fn check_defer_conn_events(manifest_dir: &Path, out_dir: &Path) {
+    const BAD: &str = "CONFIG_BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT=y";
+    let mut sources = vec![
+        manifest_dir.join("sdkconfig.defaults"),
+        manifest_dir.join("sdkconfig.defaults.esp32s3"),
+        manifest_dir.join("sdkconfig.defaults.esp32c3"),
+    ];
+    // Generated sdkconfigs sit under cargo's build-script output root: one
+    // level up in the flat layout (build/<pkg>-<hash>/out/sdkconfig), two in
+    // the nested one (build/<pkg>/<hash>/out/sdkconfig). Scan both.
+    if let Some(g) = out_dir.parent().and_then(Path::parent) {
+        collect_sdkconfigs(g, &mut sources);
+        if let Some(p) = g.parent() {
+            collect_sdkconfigs(p, &mut sources);
+        }
+    }
+    for path in sources {
+        if !path.is_file() {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if text.lines().any(|l| l.trim() == BAD) {
+            panic!(
+                "{} enables CONFIG_BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT: NimBLE holds the \
+                 central's ATT requests until its connect event and drops them when the features \
+                 read fails. Set it to n in sdkconfig.defaults and delete the stale sdkconfig.",
+                path.display()
+            );
+        }
+    }
+}
+
+fn collect_sdkconfigs(root: &Path, sources: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let pkg_dir = entry.path();
+        sources.push(pkg_dir.join("out").join("sdkconfig"));
+        if let Ok(subdirs) = fs::read_dir(&pkg_dir) {
+            for sub in subdirs.flatten() {
+                sources.push(sub.path().join("out").join("sdkconfig"));
+            }
+        }
+    }
+}
+
 fn main() {
     embuild::espidf::sysenv::output();
 
     let is_c3 = env::var("CARGO_FEATURE_ESP32C3").is_ok();
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+
+    check_defer_conn_events(&manifest_dir, &out_dir);
 
     for spec in build_consts::ALL {
         emit_env(spec.env_var, spec.default_for(is_c3));
