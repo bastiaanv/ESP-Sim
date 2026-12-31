@@ -80,7 +80,7 @@ fn bool_byte(on: bool) -> u8 {
 
 // A register's value into v (little-endian); its width, 0 for one EversenseKit does not use.
 pub fn read(st: &E3State, addr: u16, v: &mut [u8; 4]) -> usize {
-    let inserted = st.inserted + i64::from(st.clock_offset);
+    let inserted = st.inserted + st.clock_offset;
     let last_cal = if st.last_cal_t != 0 {
         i64::from(st.last_cal_t)
     } else {

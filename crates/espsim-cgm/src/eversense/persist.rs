@@ -13,8 +13,8 @@ use alloc::vec::Vec;
 use super::codec;
 use super::E3State;
 
-// Follows C's EV_STATE_VERSION, whose second version carries the E3 fields.
-pub const E3_STATE_VERSION: u8 = 2;
+// Version 3: clock_offset widened to i64; older blobs are discarded, not reinterpreted.
+pub const E3_STATE_VERSION: u8 = 3;
 // [version][crc16 LE over the payload][payload]
 const HEADER: usize = 3;
 

@@ -48,7 +48,7 @@ pub struct E3State {
     pub addr: [u8; 6],
     pub activated: i64,
     pub inserted: i64,
-    pub clock_offset: i32,
+    pub clock_offset: i64,
     pub tz_offset: i16, // minutes east of UTC; signed so negative zones read back
     pub battery: u8,
     pub signal: u8,
@@ -245,7 +245,7 @@ impl<Io: E3Io> Eversense<Io> {
     }
 
     pub fn now_tx(&self) -> i64 {
-        self.io.now() + i64::from(self.st.clock_offset)
+        self.io.now() + self.st.clock_offset
     }
 
     pub fn may_push(&self) -> bool {

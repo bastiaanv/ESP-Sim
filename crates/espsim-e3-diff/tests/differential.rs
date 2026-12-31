@@ -238,7 +238,7 @@ impl Both {
         assert_eq!(b, st.addr, "addr");
         assert_eq!(
             unsafe { ffi::shim_clock_offset() },
-            i64::from(st.clock_offset),
+            st.clock_offset,
             "clock offset"
         );
         assert_eq!(

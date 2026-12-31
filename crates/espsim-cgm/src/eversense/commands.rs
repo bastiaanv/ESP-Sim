@@ -124,7 +124,7 @@ impl<Io: E3Io> Eversense<Io> {
                 let (h, mi, _) = codec::decode_time(&[a[4], a[5]]).unwrap_or((0, 0, 0));
                 let off = i16::from(h) * 60 + i16::from(mi);
                 self.st.tz_offset = if a[6] != 0 { -off } else { off };
-                self.st.clock_offset = (given - self.io.now()) as i32;
+                self.st.clock_offset = given - self.io.now();
                 self.io.log(&format!(
                     "transmitter clock set: {:+} s from the board's, zone {:+} min",
                     self.st.clock_offset, self.st.tz_offset
