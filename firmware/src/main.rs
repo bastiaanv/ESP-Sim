@@ -11,6 +11,8 @@ mod config;
 mod dana_app;
 mod display;
 mod dns;
+#[cfg(feature = "cgm-eversense")]
+mod eversense_app;
 mod http;
 mod identify;
 mod json_util;
@@ -164,6 +166,8 @@ fn main() {
     }
 
     cgm_app::start();
+    #[cfg(feature = "cgm-eversense")]
+    eversense_app::start();
     if pump == PUMP_MEDTRUM {
         medtrum_app::start();
     }

@@ -495,6 +495,10 @@ mod inner {
     }
 
     pub fn status_json() -> String {
+        #[cfg(feature = "cgm-eversense")]
+        if let Some(e3) = crate::eversense_app::status_json() {
+            return format!("{{\"kind\":12,\"e3\":{e3}}}");
+        }
         let Some(m) = BUNDLE.get() else {
             return "{\"kind\":0}".to_string();
         };
@@ -635,12 +639,21 @@ mod inner {
             match cmd {
                 "cgmNew" => {
                     let kind_n = json_util::j_i64(&v, "kind").ok_or("missing kind")?;
-                    let old_name = match b.cgm.st.kind {
+                    #[allow(unused_mut)]
+                    let mut old_name = match b.cgm.st.kind {
                         6 => "G6",
                         7 => "G7",
                         10 => "CareSens Air",
                         _ => "CGM (none)",
                     };
+                    #[cfg(feature = "cgm-eversense")]
+                    if crate::eversense_app::is_active() {
+                        old_name = "Eversense E3";
+                    }
+                    #[cfg(feature = "cgm-eversense")]
+                    if kind_n != 12 {
+                        crate::eversense_app::stop();
+                    }
                     let id = json_util::j_str(&v, "id").filter(|s| !s.is_empty());
                     match kind_n {
                         0 => {
@@ -715,6 +728,19 @@ mod inner {
                             }
                             b.air.set_on(&mut aio, true);
                         }
+                        #[cfg(feature = "cgm-eversense")]
+                        12 => {
+                            let serial = json_util::j_str(&v, "serial").filter(|s| !s.is_empty());
+                            if let Some(s) = serial {
+                                if !crate::eversense_app::valid_serial(s) {
+                                    return Err("a serial is 4 to 7 digits");
+                                }
+                            }
+                            #[cfg(feature = "cgm-air")]
+                            b.air.set_on(&mut EspAirIo, false);
+                            b.cgm.new_sensor(&mut io, CgmKind::Off, None);
+                            crate::eversense_app::new_sensor(serial)?;
+                        }
                         _ => return Err("CGM kind not compiled into this firmware"),
                     }
                     swap_old_name = Some(old_name);
@@ -742,6 +768,8 @@ mod inner {
                     b.cgm.set_signal_loss(&mut io, on);
                     #[cfg(feature = "cgm-air")]
                     b.air.set_signal_loss(&mut EspAirIo, on);
+                    #[cfg(feature = "cgm-eversense")]
+                    crate::eversense_app::set_signal_loss(on);
                 }
                 "cgmPattern" => {
                     let pat = json_util::j_i64(&v, "pattern").ok_or("pattern is 0 or 1")?;
@@ -801,6 +829,22 @@ mod inner {
                         _ => return Err("level is 0 to 2"),
                     };
                     b.cgm.set_battery(&mut io, bat);
+                }
+                #[cfg(feature = "cgm-eversense")]
+                "e3Battery" => {
+                    let pct = json_util::j_i64(&v, "percent").ok_or("percent is 0 to 100")?;
+                    if !(0..=100).contains(&pct) {
+                        return Err("percent is 0 to 100");
+                    }
+                    crate::eversense_app::set_battery(pct as u8);
+                }
+                #[cfg(feature = "cgm-eversense")]
+                "e3Signal" => {
+                    let pct = json_util::j_i64(&v, "percent").ok_or("percent is 0 to 100")?;
+                    if !(0..=100).contains(&pct) {
+                        return Err("percent is 0 to 100");
+                    }
+                    crate::eversense_app::set_signal(pct as u8);
                 }
                 "cgmForceAdvertise" => b.cgm.force_advertise(&mut io),
                 "cgmStopAdvertise" => b.cgm.stop_advertise(&mut io),

@@ -208,7 +208,7 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `danaReset`: `{"command":"danaReset"}` (keeps advertised name and pairing code)
   - `danaNewPump`: `{"command":"danaNewPump"}` (new name/code, forgets bonds, restarts)
 - **CGM & CareSens Air** (`POST /cgm/command` / `cgm.command`):
-  - `cgmNew`: `{"command":"cgmNew","kind":0|6|7|10}` (optional `id` for G6, `serial`/`pin`/`replay`/`ahead` for Air)
+  - `cgmNew`: `{"command":"cgmNew","kind":0|6|7|10|12}` (optional `id` for G6, `serial`/`pin`/`replay`/`ahead` for Air, `serial` — 4 to 7 digits — for the Eversense E3)
   - `cgmGlucose`: `{"command":"cgmGlucose","glucose":40..400,"trend":-50..50}`
   - `cgmState`: `{"command":"cgmState","state":0..255}`
   - `cgmSignalLoss`: `{"command":"cgmSignalLoss","on":true|false}`
@@ -217,5 +217,6 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `cgmExercise`: `{"command":"cgmExercise","minutes":5..240}`
   - `cgmAnubis`: `{"command":"cgmAnubis","on":true|false}`
   - `cgmBattery`: `{"command":"cgmBattery","level":0..2}`
+  - Eversense E3: `e3Battery` (`percent` 0..100), `e3Signal` (`percent` 0..100).
   - `cgmForceAdvertise`, `cgmStopAdvertise`, `cgmForceReading`, `cgmSkipWarmup`
   - CareSens Air: `airPin` (`pin`), `airRules` (`deviceChanges`, `maxConns`, `refusePrevious`, `sameRepairCounts`), `airBehaviour` (`sw` 13..15, `handshakeResult` 0..3, `acceptStart`, `acceptTime`, `pushHeld`), `airSwitches` (`gap`, `crcError`, `ended`), `airKey` (`key` — 32 chars or 64 hex, empty clears), `airNoValue` (`on`: records go out with a device error), `airHangUp` (`on`), `airBurst` (`on`), `airForgetBond` (`resetChanges`), `airReset`.

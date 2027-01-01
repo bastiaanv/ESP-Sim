@@ -164,6 +164,9 @@ pub fn build_capabilities() -> CapabilitiesReport {
     if cfg!(feature = "cgm-air") {
         cgms.push(CgmKind::CaresensAir);
     }
+    if cfg!(feature = "cgm-eversense") {
+        cgms.push(CgmKind::E3);
+    }
     CapabilitiesReport {
         chip: active_chip(),
         pumps,
