@@ -250,6 +250,7 @@ struct AdvState {
     adv_alerts: u8,
     cgm_on: bool,
     cgm_air: bool,
+    cgm_e3: bool,
     cgm_name: String,
     cgm_addr: [u8; 6],
     medtrum_on: bool,
@@ -273,6 +274,7 @@ impl AdvState {
             adv_alerts: 0,
             cgm_on: false,
             cgm_air: false,
+            cgm_e3: false,
             cgm_name: String::new(),
             cgm_addr: [0; 6],
             medtrum_on: false,
@@ -437,6 +439,8 @@ fn set_name(instance: u8) -> &'static str {
         } else {
             "pod"
         }
+    } else if ADV.lock().unwrap().cgm_e3 {
+        "Eversense E3"
     } else if ADV.lock().unwrap().cgm_air {
         "CareSens Air"
     } else {
@@ -1508,9 +1512,15 @@ fn pod_advertise_now() {
 }
 
 fn cgm_advertise_now() {
-    let (on, air, name, addr) = {
+    let (on, air, e3, name, addr) = {
         let st = ADV.lock().unwrap();
-        (st.cgm_on, st.cgm_air, st.cgm_name.clone(), st.cgm_addr)
+        (
+            st.cgm_on,
+            st.cgm_air,
+            st.cgm_e3,
+            st.cgm_name.clone(),
+            st.cgm_addr,
+        )
     };
     if !SYNCED.load(Ordering::Relaxed)
         || (!air && CGM_CONNS[0].load(Ordering::Relaxed) != CONN_NONE)
@@ -1519,6 +1529,31 @@ fn cgm_advertise_now() {
     }
     if !on {
         unsafe { adv_stop(CGM_INSTANCE, "not wanted now") };
+        return;
+    }
+    #[cfg(feature = "cgm-eversense")]
+    if e3 {
+        // Flags take 3 advertisement bytes and the service UUID 18, so the ten
+        // left hold the name ("D" and the serial) only when it is eight long;
+        // the scan response always carries it.
+        const ADV_MAX: usize = 31;
+        const FLAGS: usize = 3;
+        const UUID128: usize = 18;
+        let mut fields = sys::ble_hs_adv_fields::default();
+        fields.flags = (sys::BLE_HS_ADV_F_DISC_GEN | sys::BLE_HS_ADV_F_BREDR_UNSUP) as u8;
+        fields.uuids128 = &E3_SVC_UUID;
+        fields.num_uuids128 = 1;
+        fields.set_uuids128_is_complete(1);
+        if FLAGS + UUID128 + 2 + name.len() <= ADV_MAX {
+            fields.name = name.as_ptr();
+            fields.name_len = name.len() as u8;
+            fields.set_name_is_complete(1);
+        }
+        let mut rsp = sys::ble_hs_adv_fields::default();
+        rsp.name = name.as_ptr();
+        rsp.name_len = name.len() as u8;
+        rsp.set_name_is_complete(1);
+        unsafe { adv_start(CGM_INSTANCE, &fields, &rsp, Some(addr), Some(cgm_gap_event)) };
         return;
     }
     if air {
@@ -3062,6 +3097,38 @@ pub fn air_forget(peer: &AirPeer) {
         "ble: CareSens Air keys for ..{:02X} forgotten ({rc})",
         peer.val[0]
     );
+}
+
+// ---- Eversense E3 adapter hooks ----------------------------------------------
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_send(data: &[u8]) {
+    let h = unsafe { E3_RSP_HANDLE };
+    notify(CGM_CONNS[0].load(Ordering::Relaxed), h, data);
+}
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_disconnect() {
+    let c = CGM_CONNS[0].load(Ordering::Relaxed);
+    if c != CONN_NONE {
+        unsafe {
+            let _ =
+                sys::ble_gap_terminate(c, sys::ble_error_codes_BLE_ERR_REM_USER_CONN_TERM as u8);
+        }
+    }
+}
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_advertise(on: bool, name: &str, addr: &[u8; 6]) {
+    {
+        let mut st = ADV.lock().unwrap();
+        st.cgm_on = on;
+        st.cgm_air = false;
+        st.cgm_e3 = true;
+        st.cgm_name = name.to_string();
+        st.cgm_addr = *addr;
+    }
+    cgm_advertise_now();
 }
 
 // ---- Medtrum adapter hooks ---------------------------------------------------
