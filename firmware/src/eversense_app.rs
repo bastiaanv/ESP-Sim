@@ -13,6 +13,8 @@ use std::time::Duration;
 use espsim_cgm::eversense::{
     encode_state, serial_str_len, E3Io, E3State, Eversense, E3_SERIAL_LEN,
 };
+#[cfg(feature = "display")]
+use espsim_core::screen::SimStatus;
 
 use crate::json_util;
 use crate::store;
@@ -360,6 +362,30 @@ pub fn force_reading() {
     let g = 40 + (u16::from_le_bytes(b) % 361);
     log::info!("e3: forced reading {g} mg/dL");
     with_dev(|ev| ev.add_reading(g));
+}
+
+/// The status screen's CGM block while the E3 is the simulator in use. The
+/// persisted CGM kind says "none" when the panel picked the E3, so the
+/// display asks here when the Dexcom/Air block has nothing to show.
+#[cfg(feature = "display")]
+pub fn display_status(s: &mut SimStatus) -> bool {
+    let g = E3.lock().unwrap();
+    let Some(ev) = g.as_ref() else {
+        return false;
+    };
+    s.name.set("E3");
+    s.connected = ev.connected;
+    s.code.set(serial_str(&ev.st));
+    s.code_label.set("tx");
+    let text = if ev.signal_loss {
+        "signal loss".into()
+    } else if let Some(r) = ev.st.records.last() {
+        format!("{} mg/dL", r.glucose)
+    } else {
+        "--".into()
+    };
+    s.state.set(&text);
+    true
 }
 
 pub fn status_json() -> Option<String> {
