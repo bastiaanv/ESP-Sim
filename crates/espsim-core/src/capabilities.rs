@@ -97,6 +97,7 @@ impl PumpKind {
 pub enum CgmKind {
     Dexcom,
     CaresensAir,
+    E3,
 }
 
 impl CgmKind {
@@ -104,6 +105,7 @@ impl CgmKind {
         match self {
             Self::Dexcom => "cgm-dexcom",
             Self::CaresensAir => "cgm-air",
+            Self::E3 => "cgm-eversense",
         }
     }
 
@@ -111,6 +113,7 @@ impl CgmKind {
         match self {
             Self::Dexcom => "Dexcom G6/G7",
             Self::CaresensAir => "CareSens Air",
+            Self::E3 => "Eversense E3",
         }
     }
 }
@@ -128,6 +131,7 @@ pub struct Capabilities {
     pub dexcom: bool,
     pub virtual_person: bool,
     pub caresens_air: bool,
+    pub eversense: bool,
     pub air_replay: bool,
     pub display: bool,
     pub usb_control: bool,
