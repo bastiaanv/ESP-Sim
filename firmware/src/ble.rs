@@ -77,6 +77,8 @@ use espsim_cgm::CgmChr;
 use espsim_cgm::{AirChr, AirPeer, AIR_CONNS, AIR_WRITE_AUTH};
 #[cfg(not(feature = "cgm-air"))]
 const AIR_CONNS: usize = 2;
+#[cfg(feature = "cgm-eversense")]
+use espsim_cgm::eversense::{E3_REQ_UUID_LE, E3_RSP_UUID_LE, E3_SVC_UUID_LE};
 
 const POD_INSTANCE: u8 = 0;
 const CGM_INSTANCE: u8 = 1;
@@ -321,6 +323,8 @@ static mut TANDEM_HANDLE: [u16; 6] = [0; 6];
 static mut TANDEM_FFE8_HANDLE: u16 = 0;
 static mut DANA_NOTIFY_HANDLE: u16 = 0;
 static mut DANA_WRITE_HANDLE: u16 = 0;
+static mut E3_REQ_HANDLE: u16 = 0;
+static mut E3_RSP_HANDLE: u16 = 0;
 
 // Static UUID descriptors referenced by NimBLE GATT tables.
 static GAP_SVC_UUID: sys::ble_uuid16_t = uuid16(0x1800);
@@ -360,6 +364,13 @@ static AIR_CHR_UUID: [sys::ble_uuid128_t; 10] = [
     air_uuid(0x9ee4),
     air_uuid(0xc61c),
 ];
+
+#[cfg(feature = "cgm-eversense")]
+static E3_SVC_UUID: sys::ble_uuid128_t = uuid128(E3_SVC_UUID_LE);
+#[cfg(feature = "cgm-eversense")]
+static E3_REQ_UUID: sys::ble_uuid128_t = uuid128(E3_REQ_UUID_LE);
+#[cfg(feature = "cgm-eversense")]
+static E3_RSP_UUID: sys::ble_uuid128_t = uuid128(E3_RSP_UUID_LE);
 
 static TANDEM_SVC_UUID: sys::ble_uuid16_t = uuid16(0xfdfb);
 static TANDEM_FDFA_UUID: sys::ble_uuid16_t = uuid16(0xfdfa);
@@ -698,6 +709,30 @@ extern "C" fn air_access(
     }
 }
 
+#[cfg(feature = "cgm-eversense")]
+extern "C" fn e3_access(
+    conn_handle: u16,
+    _attr_handle: u16,
+    ctxt: *mut sys::ble_gatt_access_ctxt,
+    _arg: *mut c_void,
+) -> c_int {
+    unsafe {
+        if (*ctxt).op as u32 != sys::BLE_GATT_ACCESS_OP_WRITE_CHR {
+            return sys::BLE_ATT_ERR_REQ_NOT_SUPPORTED as c_int;
+        }
+        let mut buf = [0u8; 32];
+        let len = match mbuf_flat((*ctxt).om, &mut buf) {
+            Ok(n) => n,
+            Err(rc) => return rc,
+        };
+        if conn_handle != CGM_CONNS[0].load(Ordering::Relaxed) {
+            return 0;
+        }
+        crate::eversense_app::on_write(&buf[..len]);
+        0
+    }
+}
+
 #[cfg(feature = "pump-ypso")]
 extern "C" fn ypso_access(
     conn_handle: u16,
@@ -867,6 +902,36 @@ extern "C" fn dana_write_access(
 }
 
 // ---- GATT service table builders ---------------------------------------------
+
+#[cfg(feature = "cgm-eversense")]
+fn build_e3_services() -> *const sys::ble_gatt_svc_def {
+    let chrs = vec![
+        sys::ble_gatt_chr_def {
+            uuid: &E3_REQ_UUID.u,
+            access_cb: Some(e3_access),
+            flags: (sys::BLE_GATT_CHR_F_WRITE | sys::BLE_GATT_CHR_F_WRITE_NO_RSP) as u16,
+            val_handle: std::ptr::addr_of_mut!(E3_REQ_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def {
+            uuid: &E3_RSP_UUID.u,
+            access_cb: Some(e3_access),
+            flags: sys::BLE_GATT_CHR_F_NOTIFY as u16,
+            val_handle: std::ptr::addr_of_mut!(E3_RSP_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def::default(),
+    ];
+    leak_svcs(vec![
+        sys::ble_gatt_svc_def {
+            type_: sys::BLE_GATT_SVC_TYPE_PRIMARY as u8,
+            uuid: &E3_SVC_UUID.u,
+            characteristics: leak_chrs(chrs),
+            ..Default::default()
+        },
+        sys::ble_gatt_svc_def::default(),
+    ])
+}
 
 fn leak_svcs(svcs: Vec<sys::ble_gatt_svc_def>) -> *const sys::ble_gatt_svc_def {
     Box::leak(svcs.into_boxed_slice()).as_ptr()
@@ -2653,6 +2718,8 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         tables.push(build_cgm_services());
         #[cfg(feature = "cgm-air")]
         tables.push(build_air_services());
+        #[cfg(feature = "cgm-eversense")]
+        tables.push(build_e3_services());
 
         for tbl in tables {
             assert_eq!(
