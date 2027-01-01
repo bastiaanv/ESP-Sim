@@ -397,7 +397,7 @@ pub fn status_json() -> Option<String> {
         "{{\"serial\":\"{serial}\",\"name\":\"{name}\",\"connected\":{conn},\"notify\":{sub},\
          \"mtu\":{mtu},\"advertising\":{adv},\"battery\":{bat},\"signal\":{sig},\
          \"stored\":{stored},\"lastRecord\":{rec},\"lastRecordT\":{t},\"glucose\":{g},\
-         \"clockOffset\":{off},\"activated\":{act}}}",
+         \"clockOffset\":{off},\"activated\":{act},\"trend\":{trend}}}",
         serial = serial_str(st),
         name = adv_name(st),
         conn = ev.connected,
@@ -412,5 +412,6 @@ pub fn status_json() -> Option<String> {
         g = last.map_or(0, |r| r.glucose),
         off = st.clock_offset,
         act = st.activated,
+        trend = st.trend,
     ))
 }

@@ -21,6 +21,7 @@ pub struct WebFeatures {
     pub cgm_dexcom: bool,
     pub cgm_person: bool,
     pub cgm_air: bool,
+    pub cgm_eversense: bool,
 }
 
 impl WebFeatures {
@@ -40,6 +41,7 @@ impl WebFeatures {
             cgm_dexcom,
             cgm_person,
             cgm_air: has("CARGO_FEATURE_CGM_AIR"),
+            cgm_eversense: has("CARGO_FEATURE_CGM_EVERSENSE"),
         }
     }
 }
@@ -223,6 +225,12 @@ fn assemble_panel(web_dir: &Path, f: &WebFeatures) -> String {
     } else {
         (String::new(), String::from("const airSent=()=>null;\n"), "")
     };
+
+    // The E3 has no page of its own: the kind button and the shared CGM card
+    // are all the panel needs to start one.
+    if f.cgm_eversense {
+        cgm_buttons.push_str("<button type=\"button\" data-kind=\"12\">Eversense E3</button>\n");
+    }
 
     let (person_btn, person_html, person_js) = if f.cgm_person {
         (
@@ -464,6 +472,7 @@ mod tests {
         cgm_dexcom: true,
         cgm_person: true,
         cgm_air: true,
+        cgm_eversense: true,
     };
 
     const OMNIPOD_DEXCOM: WebFeatures = WebFeatures {
@@ -476,6 +485,7 @@ mod tests {
         cgm_dexcom: true,
         cgm_person: true,
         cgm_air: false,
+        cgm_eversense: true,
     };
 
     const DANA_DEXCOM: WebFeatures = WebFeatures {
@@ -488,6 +498,7 @@ mod tests {
         cgm_dexcom: true,
         cgm_person: true,
         cgm_air: false,
+        cgm_eversense: true,
     };
 
     const MEDTRUM_AIR: WebFeatures = WebFeatures {
@@ -500,6 +511,7 @@ mod tests {
         cgm_dexcom: false,
         cgm_person: false,
         cgm_air: true,
+        cgm_eversense: true,
     };
 
     const TANDEM_DEXCOM: WebFeatures = WebFeatures {
@@ -512,6 +524,7 @@ mod tests {
         cgm_dexcom: true,
         cgm_person: true,
         cgm_air: false,
+        cgm_eversense: true,
     };
 
     const CGM_ONLY: WebFeatures = WebFeatures {
@@ -524,6 +537,7 @@ mod tests {
         cgm_dexcom: true,
         cgm_person: true,
         cgm_air: true,
+        cgm_eversense: true,
     };
 
     #[test]

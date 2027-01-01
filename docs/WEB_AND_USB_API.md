@@ -28,7 +28,7 @@ All HTML pages are assembled from modular per-device partials in `firmware/web/`
 | `/patch`, `/patch/log` | `GET`, `POST` | Medtrum Nano status/commands and record log (`?before=N&max=M`) |
 | `/tandem` | `GET`, `POST` | Tandem Mobi status and commands (`tandemPairingCode`, `tandemPairingState`, `tandemForget`, `tandemNew`, `tandemReservoir`, `tandemBattery`, `tandemBasalCycle`, `tandemRaise`, `tandemCartridgeInsert`, `tandemFillButton`) |
 | `/dana` | `GET`, `POST` | Sooil Dana-i status and commands (`danaSuspend`, `danaRefill`, `danaPrime`, `danaSetReservoir`, `danaSetBattery`, `danaAlarm`, `danaClearAlarm`, `danaSetClockOffset`, `danaSetLimits`, `danaForgetBonds`, `danaReset`, `danaNewPump`) |
-| `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, and CareSens Air status/commands (also aliased at `/g7/*`) |
+| `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, CareSens Air and Eversense E3 status/commands (also aliased at `/g7/*`) |
 | `/settings/status` | `GET` | Wi-Fi/AP state, IP, clock, TZ, firmware metadata, active pump, internal SRAM & PSRAM stats |
 | `/settings/wifi`, `/wifi` | `POST` | Save `{"ssid": "...", "password": "..."}` (empty clears) and reboot |
 | `/settings/forget` | `POST` | Clear saved Wi-Fi credentials and reboot |
