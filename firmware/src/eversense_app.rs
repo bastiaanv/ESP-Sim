@@ -6,7 +6,7 @@
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -44,6 +44,10 @@ static RADIO: Mutex<Option<RadioHooks>> = Mutex::new(None);
 static OUTBOX: Mutex<Vec<RadioCall>> = Mutex::new(Vec::new());
 static E3: Mutex<Option<Eversense<EspE3Io>>> = Mutex::new(None);
 static THREADS: OnceLock<()> = OnceLock::new();
+// Bumped whenever a device is installed; the two threads park on it while
+// there is none, so a stopped E3 costs no lock traffic at all.
+static INSTALLED: Mutex<u64> = Mutex::new(0);
+static INSTALLED_CV: Condvar = Condvar::new();
 
 pub struct EspE3Io;
 
@@ -151,7 +155,22 @@ fn install(mut dev: Eversense<EspE3Io>) {
         *g = Some(dev);
     }
     THREADS.get_or_init(spawn_threads);
+    {
+        let mut n = INSTALLED.lock().unwrap();
+        *n += 1;
+        INSTALLED_CV.notify_all();
+    }
     flush();
+}
+
+// Block until a device is installed again. `seen` is the generation read
+// before the caller found none, so a device that arrived in between is not
+// missed and a device that never left is not waited for.
+fn wait_installed(seen: u64) {
+    let mut n = INSTALLED.lock().unwrap();
+    while *n == seen {
+        n = INSTALLED_CV.wait(n).unwrap();
+    }
 }
 
 fn spawn_threads() {
@@ -159,17 +178,27 @@ fn spawn_threads() {
         .name("e3".into())
         .stack_size(8192)
         .spawn(|| loop {
-            with_dev(|ev| {
+            let seen = *INSTALLED.lock().unwrap();
+            if !with_dev(|ev| {
                 ev.tick();
                 ev.poll();
-            });
+            })
+            .is_some()
+            {
+                wait_installed(seen);
+                continue;
+            }
             thread::sleep(Duration::from_secs(1));
         });
     let _ = thread::Builder::new()
         .name("e3svc".into())
         .stack_size(4096)
         .spawn(|| loop {
-            with_dev(|ev| ev.service());
+            let seen = *INSTALLED.lock().unwrap();
+            if !with_dev(|ev| ev.service()).is_some() {
+                wait_installed(seen);
+                continue;
+            }
             thread::sleep(Duration::from_millis(100));
         });
 }

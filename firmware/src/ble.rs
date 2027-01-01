@@ -242,6 +242,16 @@ static TANDEM_EVENTS: EventQueue<TandemEv> = EventQueue::new(16);
 #[cfg(feature = "pump-dana")]
 static DANA_EVENTS: EventQueue<DanaEv> = EventQueue::new(32);
 
+/// What advertising set 1 carries. Exactly one kind at a time: it decides the
+/// service UUID in the advertisement, the name and the address.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CgmAdvKind {
+    Dexcom,
+    Air,
+    #[cfg(feature = "cgm-eversense")]
+    E3,
+}
+
 struct AdvState {
     pod_type: u8,
     adv_id: Option<[u8; 4]>,
@@ -249,8 +259,7 @@ struct AdvState {
     adv_fault: u8,
     adv_alerts: u8,
     cgm_on: bool,
-    cgm_air: bool,
-    cgm_e3: bool,
+    cgm_kind: CgmAdvKind,
     cgm_name: String,
     cgm_addr: [u8; 6],
     medtrum_on: bool,
@@ -273,8 +282,7 @@ impl AdvState {
             adv_fault: 0,
             adv_alerts: 0,
             cgm_on: false,
-            cgm_air: false,
-            cgm_e3: false,
+            cgm_kind: CgmAdvKind::Dexcom,
             cgm_name: String::new(),
             cgm_addr: [0; 6],
             medtrum_on: false,
@@ -439,12 +447,13 @@ fn set_name(instance: u8) -> &'static str {
         } else {
             "pod"
         }
-    } else if ADV.lock().unwrap().cgm_e3 {
-        "Eversense E3"
-    } else if ADV.lock().unwrap().cgm_air {
-        "CareSens Air"
     } else {
-        "Dexcom"
+        match ADV.lock().unwrap().cgm_kind {
+            #[cfg(feature = "cgm-eversense")]
+            CgmAdvKind::E3 => "Eversense E3",
+            CgmAdvKind::Air => "CareSens Air",
+            CgmAdvKind::Dexcom => "Dexcom",
+        }
     }
 }
 
@@ -1512,18 +1521,12 @@ fn pod_advertise_now() {
 }
 
 fn cgm_advertise_now() {
-    let (on, air, e3, name, addr) = {
+    let (on, kind, name, addr) = {
         let st = ADV.lock().unwrap();
-        (
-            st.cgm_on,
-            st.cgm_air,
-            st.cgm_e3,
-            st.cgm_name.clone(),
-            st.cgm_addr,
-        )
+        (st.cgm_on, st.cgm_kind, st.cgm_name.clone(), st.cgm_addr)
     };
     if !SYNCED.load(Ordering::Relaxed)
-        || (!air && CGM_CONNS[0].load(Ordering::Relaxed) != CONN_NONE)
+        || (kind != CgmAdvKind::Air && CGM_CONNS[0].load(Ordering::Relaxed) != CONN_NONE)
     {
         return;
     }
@@ -1532,7 +1535,7 @@ fn cgm_advertise_now() {
         return;
     }
     #[cfg(feature = "cgm-eversense")]
-    if e3 {
+    if kind == CgmAdvKind::E3 {
         // Flags take 3 advertisement bytes and the service UUID 18, so the ten
         // left hold the name ("D" and the serial) only when it is eight long;
         // the scan response always carries it.
@@ -1556,7 +1559,7 @@ fn cgm_advertise_now() {
         unsafe { adv_start(CGM_INSTANCE, &fields, &rsp, Some(addr), Some(cgm_gap_event)) };
         return;
     }
-    if air {
+    if kind == CgmAdvKind::Air {
         let mut fields = sys::ble_hs_adv_fields::default();
         fields.flags = (sys::BLE_HS_ADV_F_DISC_GEN | sys::BLE_HS_ADV_F_BREDR_UNSUP) as u8;
         fields.uuids128 = &AIR_SVC_SCAN;
@@ -2862,8 +2865,9 @@ pub fn adv_watch(now: i64) {
         let pump_active = unsafe { sys::ble_gap_ext_adv_active(POD_INSTANCE) != 0 };
         let pd = st.pump_watch.due(pump_wanted, pump_active, now);
 
-        let cgm_wanted =
-            st.cgm_on && (st.cgm_air || CGM_CONNS[0].load(Ordering::Relaxed) == CONN_NONE);
+        let cgm_wanted = st.cgm_on
+            && (st.cgm_kind == CgmAdvKind::Air
+                || CGM_CONNS[0].load(Ordering::Relaxed) == CONN_NONE);
         let cgm_active = unsafe { sys::ble_gap_ext_adv_active(CGM_INSTANCE) != 0 };
         let cd = st.cgm_watch.due(cgm_wanted, cgm_active, now);
         (pd, cd)
@@ -3098,7 +3102,9 @@ pub fn cgm_advertise(on: bool, name: &str, addr: &[u8; 6]) {
     {
         let mut st = ADV.lock().unwrap();
         st.cgm_on = on;
-        st.cgm_air = false;
+        if on {
+            st.cgm_kind = CgmAdvKind::Dexcom;
+        }
         st.cgm_name = name.to_string();
         st.cgm_addr = *addr;
     }
@@ -3133,7 +3139,9 @@ pub fn air_advertise(on: bool, name: &str, addr: &[u8; 6]) {
     {
         let mut st = ADV.lock().unwrap();
         st.cgm_on = on;
-        st.cgm_air = true;
+        if on {
+            st.cgm_kind = CgmAdvKind::Air;
+        }
         st.cgm_name = name.to_string();
         st.cgm_addr = *addr;
     }
@@ -3184,8 +3192,10 @@ pub fn e3_advertise(on: bool, name: &str, addr: &[u8; 6]) {
     {
         let mut st = ADV.lock().unwrap();
         st.cgm_on = on;
-        st.cgm_air = false;
-        st.cgm_e3 = true;
+        // A teardown says the set is off, not that the E3 owns it.
+        if on {
+            st.cgm_kind = CgmAdvKind::E3;
+        }
         st.cgm_name = name.to_string();
         st.cgm_addr = *addr;
     }
