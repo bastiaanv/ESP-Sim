@@ -202,6 +202,16 @@ pub trait E3Io {
     fn save(&mut self, _blob: &[u8]) {}
 }
 
+/// Where the serial ends: the C reference read it as a C string, so the air
+/// and the logs carry the digits only, not a NUL-padded field.
+pub fn serial_str_len(serial: &[u8; E3_SERIAL_LEN + 1]) -> usize {
+    serial
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(E3_SERIAL_LEN)
+        .min(E3_SERIAL_LEN)
+}
+
 pub struct Eversense<Io: E3Io> {
     pub st: E3State,
     pub io: Io,
@@ -272,9 +282,13 @@ impl<Io: E3Io> Eversense<Io> {
         self.advertising = on;
         let mut name = [0u8; 1 + E3_SERIAL_LEN];
         name[0] = b'D';
-        name[1..].copy_from_slice(&self.st.serial[..E3_SERIAL_LEN]);
-        self.io
-            .advertise(on, core::str::from_utf8(&name).unwrap_or(""), &self.st.addr);
+        let n = serial_str_len(&self.st.serial);
+        name[1..1 + n].copy_from_slice(&self.st.serial[..n]);
+        self.io.advertise(
+            on,
+            core::str::from_utf8(&name[..1 + n]).unwrap_or(""),
+            &self.st.addr,
+        );
     }
 
     // A connection ends the advertising set and any queued traffic.
@@ -529,5 +543,52 @@ mod tests {
         assert_eq!(ev.now_tx(), 1005);
         ev.st.clock_offset = -5;
         assert_eq!(ev.now_tx(), 995);
+    }
+
+    #[derive(Default)]
+    struct NameIo {
+        name: alloc::string::String,
+    }
+
+    impl E3Io for NameIo {
+        fn send(&mut self, _data: &[u8]) {}
+        fn now(&self) -> i64 {
+            0
+        }
+        fn advertise(&mut self, _on: bool, name: &str, _addr: &[u8; 6]) {
+            self.name.clear();
+            self.name.push_str(name);
+        }
+    }
+
+    fn advertised(serial: &[u8]) -> (alloc::string::String, alloc::string::String) {
+        let mut ev = Eversense::new(NameIo::default(), 3);
+        ev.st.serial = [0u8; E3_SERIAL_LEN + 1];
+        ev.st.serial[..serial.len()].copy_from_slice(serial);
+        ev.tick(); // not connected: the set goes up
+        assert!(ev.advertising);
+        let on_air = ev.io.name.clone();
+        ev.on_connect(); // the teardown names the same transmitter
+        (on_air, ev.io.name.clone())
+    }
+
+    // A short serial is a C string, not a NUL-padded field: the air carries
+    // "D1234", not "D1234\0\0\0".
+    #[test]
+    fn short_serial_advertises_without_padding() {
+        let (on_air, teardown) = advertised(b"1234");
+        assert_eq!(on_air, "D1234");
+        assert_eq!(teardown, on_air);
+        assert_eq!(on_air.len(), 1 + serial_str_len(b"1234\0\0\0\0"));
+    }
+
+    #[test]
+    fn full_serial_advertises_all_seven_digits() {
+        let (on_air, teardown) = advertised(b"1234567");
+        assert_eq!(on_air, "D1234567");
+        assert_eq!(teardown, on_air);
+        // Eight bytes of name plus the 3-byte flags and 18-byte UUID fill the
+        // 31-byte advertisement exactly.
+        assert_eq!(on_air.len(), 1 + E3_SERIAL_LEN);
     }
 }

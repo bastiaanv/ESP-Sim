@@ -10,7 +10,9 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use espsim_cgm::eversense::{encode_state, E3Io, E3State, Eversense, E3_SERIAL_LEN};
+use espsim_cgm::eversense::{
+    encode_state, serial_str_len, E3Io, E3State, Eversense, E3_SERIAL_LEN,
+};
 
 use crate::json_util;
 use crate::store;
@@ -115,12 +117,7 @@ fn seed() -> u64 {
 }
 
 fn serial_str(st: &E3State) -> &str {
-    let n = st
-        .serial
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(E3_SERIAL_LEN);
-    core::str::from_utf8(&st.serial[..n]).unwrap_or("")
+    core::str::from_utf8(&st.serial[..serial_str_len(&st.serial)]).unwrap_or("")
 }
 
 // The transmitter name: "D" and the serial.
