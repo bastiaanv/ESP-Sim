@@ -48,6 +48,12 @@ static THREADS: OnceLock<()> = OnceLock::new();
 // there is none, so a stopped E3 costs no lock traffic at all.
 static INSTALLED: Mutex<u64> = Mutex::new(0);
 static INSTALLED_CV: Condvar = Condvar::new();
+// Writes the NimBLE callback has copied over but not yet run: framing the
+// answer and saving the state belong on the service thread, not in the radio
+// callback.
+const WRITES_MAX: usize = 8;
+static WRITES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static WRITES_CV: Condvar = Condvar::new();
 
 pub struct EspE3Io;
 
@@ -195,11 +201,29 @@ fn spawn_threads() {
         .stack_size(4096)
         .spawn(|| loop {
             let seen = *INSTALLED.lock().unwrap();
-            if !with_dev(|ev| ev.service()).is_some() {
+            // A queued write wakes the loop at once; otherwise it runs every
+            // 100 ms to hand out keep-alives.
+            let batch = {
+                let mut q = WRITES.lock().unwrap();
+                if q.is_empty() {
+                    let (g, _) = WRITES_CV
+                        .wait_timeout(q, Duration::from_millis(100))
+                        .unwrap();
+                    q = g;
+                }
+                std::mem::take(&mut *q)
+            };
+            let ran = with_dev(|ev| {
+                for w in &batch {
+                    ev.on_write(w);
+                    ev.service();
+                }
+                ev.service();
+            })
+            .is_some();
+            if !ran {
                 wait_installed(seen);
-                continue;
             }
-            thread::sleep(Duration::from_millis(100));
         });
 }
 
@@ -271,8 +295,23 @@ pub fn on_subscribe(on: bool) {
     with_dev(|ev| ev.on_subscribe(on));
 }
 
-pub fn on_write(data: &[u8]) {
-    with_dev(|ev| ev.on_write(data));
+/// Queue a request write from the NimBLE callback. The protocol, the answer
+/// and the state save all happen on the `e3svc` thread.
+pub fn push_write(data: Vec<u8>) {
+    let queued = {
+        let mut q = WRITES.lock().unwrap();
+        if q.len() >= WRITES_MAX {
+            false
+        } else {
+            q.push(data);
+            true
+        }
+    };
+    if queued {
+        WRITES_CV.notify_one();
+    } else {
+        log::warn!("e3: {WRITES_MAX} writes already queued: a request was dropped");
+    }
 }
 
 pub fn set_mtu(mtu: u16) {

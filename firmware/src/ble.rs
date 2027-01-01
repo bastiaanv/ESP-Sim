@@ -741,7 +741,9 @@ extern "C" fn e3_access(
         if conn_handle != CGM_CONNS[0].load(Ordering::Relaxed) {
             return 0;
         }
-        crate::eversense_app::on_write(&buf[..len]);
+        // Only a copy here: the protocol and the NVS save run on the E3
+        // service thread, never inside this callback.
+        crate::eversense_app::push_write(buf[..len].to_vec());
         0
     }
 }
