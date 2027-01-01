@@ -8,6 +8,7 @@ members = [
     "crates/espsim-protocol",
     "crates/espsim-ypso",
     "crates/espsim-cgm",
+    "crates/espsim-e3-diff",
     "crates/espsim-dashpod",
     "crates/espsim-tandem",
     "tools/espsim-config",

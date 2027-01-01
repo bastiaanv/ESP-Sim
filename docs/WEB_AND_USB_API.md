@@ -28,7 +28,7 @@ All HTML pages are assembled from modular per-device partials in `firmware/web/`
 | `/patch`, `/patch/log` | `GET`, `POST` | Medtrum Nano status/commands and record log (`?before=N&max=M`) |
 | `/tandem` | `GET`, `POST` | Tandem Mobi status and commands (`tandemPairingCode`, `tandemPairingState`, `tandemForget`, `tandemNew`, `tandemReservoir`, `tandemBattery`, `tandemBasalCycle`, `tandemRaise`, `tandemCartridgeInsert`, `tandemFillButton`) |
 | `/dana` | `GET`, `POST` | Sooil Dana-i status and commands (`danaSuspend`, `danaRefill`, `danaPrime`, `danaSetReservoir`, `danaSetBattery`, `danaAlarm`, `danaClearAlarm`, `danaSetClockOffset`, `danaSetLimits`, `danaForgetBonds`, `danaReset`, `danaNewPump`) |
-| `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, and CareSens Air status/commands (also aliased at `/g7/*`) |
+| `/cgm/status`, `/cgm/command` | `GET`, `POST` | Dexcom G6/G7, virtual person, CareSens Air and Eversense E3 status/commands (also aliased at `/g7/*`) |
 | `/settings/status` | `GET` | Wi-Fi/AP state, IP, clock, TZ, firmware metadata, active pump, internal SRAM & PSRAM stats |
 | `/settings/wifi`, `/wifi` | `POST` | Save `{"ssid": "...", "password": "..."}` (empty clears) and reboot |
 | `/settings/forget` | `POST` | Clear saved Wi-Fi credentials and reboot |
@@ -208,7 +208,7 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `danaReset`: `{"command":"danaReset"}` (keeps advertised name and pairing code)
   - `danaNewPump`: `{"command":"danaNewPump"}` (new name/code, forgets bonds, restarts)
 - **CGM & CareSens Air** (`POST /cgm/command` / `cgm.command`):
-  - `cgmNew`: `{"command":"cgmNew","kind":0|6|7|10}` (optional `id` for G6, `serial`/`pin`/`replay`/`ahead` for Air)
+  - `cgmNew`: `{"command":"cgmNew","kind":0|6|7|10|12}` (optional `id` for G6, `serial`/`pin`/`replay`/`ahead` for Air, `serial` — 4 to 7 digits — for the Eversense E3)
   - `cgmGlucose`: `{"command":"cgmGlucose","glucose":40..400,"trend":-50..50}`
   - `cgmState`: `{"command":"cgmState","state":0..255}`
   - `cgmSignalLoss`: `{"command":"cgmSignalLoss","on":true|false}`
@@ -219,3 +219,36 @@ All HTTP `POST` routes and USB `*.command` calls accept the JSON object below (o
   - `cgmBattery`: `{"command":"cgmBattery","level":0..2}`
   - `cgmForceAdvertise`, `cgmStopAdvertise`, `cgmForceReading`, `cgmSkipWarmup`
   - CareSens Air: `airPin` (`pin`), `airRules` (`deviceChanges`, `maxConns`, `refusePrevious`, `sameRepairCounts`), `airBehaviour` (`sw` 13..15, `handshakeResult` 0..3, `acceptStart`, `acceptTime`, `pushHeld`), `airSwitches` (`gap`, `crcError`, `ended`), `airKey` (`key` — 32 chars or 64 hex, empty clears), `airNoValue` (`on`: records go out with a device error), `airHangUp` (`on`), `airBurst` (`on`), `airForgetBond` (`resetChanges`), `airReset`.
+
+### Eversense E3 control surface
+
+The E3 answers the CGM commands through `POST /cgm/command` (HTTP) and `cgm.command` (serial console). It runs beside the Dexcom/Air state machine: `cgmNew` with `kind:12` selects it, and from then on the shared commands below go to it instead of the Dexcom/Air CGM.
+
+While the E3 is on, `GET /cgm/status` (and USB `cgm.status`) answers `{"kind":12,"e3":{...}}` with:
+
+| Key | Meaning |
+|---|---|
+| `model` | `"E3"` |
+| `serial`, `name` | the transmitter serial and the advertised name (`D<serial>`) |
+| `connected`, `notify`, `mtu`, `advertising` | link state of the E3's own advertising set |
+| `requests`, `lastCommand` | request writes the radio has handed over since boot, and the last one by name (`ping`, `setDateTime`, `currentGlucose`, `glucoseRange`, `alertsStatus`, `bgRange`, `getDateTime`, `read1`/`write1`, `read2`/`write2`, `read4`/`write4`, `calibrate`, `saveBonding`, `glucoseLog`, `enterDiag`/`exitDiag`) |
+| `stored`, `firstRecord`, `lastRecord`, `lastRecordT` | readings kept (12 h of five-minute readings) and the first/last record number and transmitter time |
+| `battery`, `signal` | percent |
+| `clockOffset` | the transmitter clock's offset from the board's |
+| `appVersion`, `calibrations`, `lastCalibration`, `lastCalibrationT` | as the app wrote them: `"a.b.c.d"` (`"0.0.0.0"` until the app sends one), the calibration count, and the last calibration's value and transmitter time |
+| `activated`, `glucose`, `trend` | session start, the last reading, and the configured wave amplitude (tenths of mg/dL per minute) |
+
+A record or calibration that does not exist yet reads `0`. While the E3 is off, `GET /cgm/status` answers `{"kind":0}`.
+
+The E3's own commands:
+
+- `cgmNew`: `{"command":"cgmNew","kind":12,"serial":"9001234"}` starts a new transmitter (`serial` optional, 4 to 7 digits); `kind` `0|6|7|10` puts it away.
+- `e3On`: `{"command":"e3On","on":true|false}` — the firmware switch: `false` withdraws the advertising set and drops a live link, `true` brings the stored transmitter back.
+- `e3Battery`: `{"command":"e3Battery","percent":0..100}`
+- `e3Signal`: `{"command":"e3Signal","percent":0..100}`
+- `cgmGlucose`: `{"command":"cgmGlucose","glucose":40..400,"trend":-50..50}` — the readings centre on this value
+- `cgmSignalLoss`: `{"command":"cgmSignalLoss","on":true|false}` — keeps the readings coming, silences the radio
+- `cgmForceReading`: `{"command":"cgmForceReading"}` — one extra reading now, random glucose
+
+`e3On`, `e3Battery` and `e3Signal` answer `the Eversense E3 is not running` when it is off; `cgmGlucose`, `cgmSignalLoss` and `cgmForceReading` go to the Dexcom/Air CGM in that case.
+

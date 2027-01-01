@@ -68,6 +68,7 @@ enum Field {
     Dexcom,
     VirtualPerson,
     CaresensAir,
+    Eversense,
     Display,
     UsbControl,
     AirReplayPath,
@@ -87,6 +88,7 @@ impl Field {
             Self::Dexcom => "Dexcom G6/G7",
             Self::VirtualPerson => "Virtual person glucose",
             Self::CaresensAir => "CareSens Air",
+            Self::Eversense => "Eversense E3",
             Self::Display => "SSD1306 72x40 OLED",
             Self::UsbControl => "USB JSON-Lines bridge",
             Self::AirReplayPath => "Air replay path",
@@ -105,6 +107,7 @@ impl Field {
                 | Self::Dexcom
                 | Self::VirtualPerson
                 | Self::CaresensAir
+                | Self::Eversense
                 | Self::Display
                 | Self::UsbControl
         )
@@ -553,6 +556,7 @@ impl App {
                 rows.push(hdr("CGMs"));
                 rows.push(Row::Item(ItemKind::Field(Field::Dexcom)));
                 rows.push(Row::Item(ItemKind::Field(Field::CaresensAir)));
+                rows.push(Row::Item(ItemKind::Field(Field::Eversense)));
 
                 rows.push(hdr("Glucose Simulators"));
                 rows.push(Row::Item(ItemKind::Field(Field::VirtualPerson)));
@@ -675,6 +679,7 @@ impl App {
             Field::Dexcom => check(self.cfg.cgms.dexcom),
             Field::VirtualPerson => check(self.cfg.cgms.virtual_person),
             Field::CaresensAir => check(self.cfg.cgms.caresens_air),
+            Field::Eversense => check(self.cfg.cgms.eversense),
             Field::Display => check(self.cfg.features.display),
             Field::UsbControl => check(self.cfg.features.usb_control),
             Field::AirReplayPath => self
@@ -835,6 +840,10 @@ impl App {
                     if !self.cfg.cgms.caresens_air {
                         self.cfg.cgms.air_replay_path = None;
                     }
+                    self.dirty = true;
+                }
+                Field::Eversense => {
+                    self.cfg.cgms.eversense = !self.cfg.cgms.eversense;
                     self.dirty = true;
                 }
                 Field::Display => {
@@ -1807,6 +1816,7 @@ mod tests {
             dexcom: true,
             virtual_person: true,
             caresens_air: false,
+            eversense: false,
             air_replay_path: None,
         };
         cfg.features.display = false;

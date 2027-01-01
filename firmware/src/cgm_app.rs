@@ -324,10 +324,6 @@ mod inner {
                                 b.air.tick(&mut aio);
                             }
                         }
-                        crate::ble::adv_watch(json_util::now_s());
-                    }
-                    if i % 600 == 300 {
-                        crate::ble::diag_line();
                     }
                     #[cfg(feature = "cgm-air")]
                     if let Some(m) = BUNDLE.get() {
@@ -495,6 +491,10 @@ mod inner {
     }
 
     pub fn status_json() -> String {
+        #[cfg(feature = "cgm-eversense")]
+        if let Some(e3) = crate::eversense_app::status_json() {
+            return format!("{{\"kind\":12,\"e3\":{e3}}}");
+        }
         let Some(m) = BUNDLE.get() else {
             return "{\"kind\":0}".to_string();
         };
@@ -529,9 +529,18 @@ mod inner {
     }
 
     pub fn command(body: &str) -> Result<String, &'static str> {
-        let m = BUNDLE.get().ok_or("CGM is not running")?;
         let v = json_util::parse_json_obj(body).ok_or("bad json")?;
         let cmd = json_util::j_str(&v, "command").ok_or("want {\"command\": ...}")?;
+        // The E3 runs beside this state machine: while it is the CGM in use,
+        // the commands it owns are answered here and never reach the bundle.
+        #[cfg(feature = "cgm-eversense")]
+        if cmd != "cgmNew" {
+            if let Some(r) = crate::eversense_app::command(cmd, &v) {
+                r?;
+                return Ok(status_json());
+            }
+        }
+        let m = BUNDLE.get().ok_or("CGM is not running")?;
 
         #[cfg(feature = "cgm-air")]
         if cmd.starts_with("air") {
@@ -635,12 +644,21 @@ mod inner {
             match cmd {
                 "cgmNew" => {
                     let kind_n = json_util::j_i64(&v, "kind").ok_or("missing kind")?;
-                    let old_name = match b.cgm.st.kind {
+                    #[allow(unused_mut)]
+                    let mut old_name = match b.cgm.st.kind {
                         6 => "G6",
                         7 => "G7",
                         10 => "CareSens Air",
                         _ => "CGM (none)",
                     };
+                    #[cfg(feature = "cgm-eversense")]
+                    if crate::eversense_app::is_active() {
+                        old_name = "Eversense E3";
+                    }
+                    #[cfg(feature = "cgm-eversense")]
+                    if kind_n != 12 {
+                        crate::eversense_app::stop();
+                    }
                     let id = json_util::j_str(&v, "id").filter(|s| !s.is_empty());
                     match kind_n {
                         0 => {
@@ -714,6 +732,15 @@ mod inner {
                                 save_cgm(&b.cgm.st);
                             }
                             b.air.set_on(&mut aio, true);
+                        }
+                        #[cfg(feature = "cgm-eversense")]
+                        12 => {
+                            // The E3 first: a serial the panel got wrong leaves
+                            // the other CGMs as they were.
+                            crate::eversense_app::new_sensor_cmd(&v)?;
+                            #[cfg(feature = "cgm-air")]
+                            b.air.set_on(&mut EspAirIo, false);
+                            b.cgm.new_sensor(&mut io, CgmKind::Off, None);
                         }
                         _ => return Err("CGM kind not compiled into this firmware"),
                     }
@@ -904,10 +931,38 @@ pub fn is_air() -> bool {
 }
 #[cfg(not(any(feature = "cgm-dexcom", feature = "cgm-air")))]
 pub fn status_json() -> String {
+    #[cfg(feature = "cgm-eversense")]
+    if let Some(e3) = crate::eversense_app::status_json() {
+        return format!("{{\"kind\":12,\"e3\":{e3}}}");
+    }
     "{\"kind\":0}".to_string()
 }
 #[cfg(not(any(feature = "cgm-dexcom", feature = "cgm-air")))]
-pub fn command(_body: &str) -> Result<String, &'static str> {
+pub fn command(body: &str) -> Result<String, &'static str> {
+    let v = crate::json_util::parse_json_obj(body).ok_or("bad json")?;
+    let cmd = crate::json_util::j_str(&v, "command").ok_or("want {\"command\": ...}")?;
+    solo_command(cmd, &v)?;
+    Ok(status_json())
+}
+// The E3 is the whole CGM here, so it answers every command itself.
+#[cfg(all(
+    not(any(feature = "cgm-dexcom", feature = "cgm-air")),
+    feature = "cgm-eversense"
+))]
+fn solo_command(cmd: &str, v: &serde_json::Value) -> Result<(), &'static str> {
+    if cmd == "cgmNew" {
+        return crate::eversense_app::new_sensor_cmd(v);
+    }
+    match crate::eversense_app::command(cmd, v) {
+        Some(r) => r,
+        None => Err("unknown CGM command"),
+    }
+}
+#[cfg(all(
+    not(any(feature = "cgm-dexcom", feature = "cgm-air")),
+    not(feature = "cgm-eversense")
+))]
+fn solo_command(_cmd: &str, _v: &serde_json::Value) -> Result<(), &'static str> {
     Err("no CGM compiled into this firmware")
 }
 #[cfg(not(any(feature = "cgm-dexcom", feature = "cgm-air")))]

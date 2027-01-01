@@ -77,6 +77,8 @@ use espsim_cgm::CgmChr;
 use espsim_cgm::{AirChr, AirPeer, AIR_CONNS, AIR_WRITE_AUTH};
 #[cfg(not(feature = "cgm-air"))]
 const AIR_CONNS: usize = 2;
+#[cfg(feature = "cgm-eversense")]
+use espsim_cgm::eversense::{E3_REQ_UUID_LE, E3_RSP_UUID_LE, E3_SVC_UUID_LE};
 
 const POD_INSTANCE: u8 = 0;
 const CGM_INSTANCE: u8 = 1;
@@ -240,6 +242,16 @@ static TANDEM_EVENTS: EventQueue<TandemEv> = EventQueue::new(16);
 #[cfg(feature = "pump-dana")]
 static DANA_EVENTS: EventQueue<DanaEv> = EventQueue::new(32);
 
+/// What advertising set 1 carries. Exactly one kind at a time: it decides the
+/// service UUID in the advertisement, the name and the address.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CgmAdvKind {
+    Dexcom,
+    Air,
+    #[cfg(feature = "cgm-eversense")]
+    E3,
+}
+
 struct AdvState {
     pod_type: u8,
     adv_id: Option<[u8; 4]>,
@@ -247,7 +259,7 @@ struct AdvState {
     adv_fault: u8,
     adv_alerts: u8,
     cgm_on: bool,
-    cgm_air: bool,
+    cgm_kind: CgmAdvKind,
     cgm_name: String,
     cgm_addr: [u8; 6],
     medtrum_on: bool,
@@ -270,7 +282,7 @@ impl AdvState {
             adv_fault: 0,
             adv_alerts: 0,
             cgm_on: false,
-            cgm_air: false,
+            cgm_kind: CgmAdvKind::Dexcom,
             cgm_name: String::new(),
             cgm_addr: [0; 6],
             medtrum_on: false,
@@ -321,6 +333,8 @@ static mut TANDEM_HANDLE: [u16; 6] = [0; 6];
 static mut TANDEM_FFE8_HANDLE: u16 = 0;
 static mut DANA_NOTIFY_HANDLE: u16 = 0;
 static mut DANA_WRITE_HANDLE: u16 = 0;
+static mut E3_REQ_HANDLE: u16 = 0;
+static mut E3_RSP_HANDLE: u16 = 0;
 
 // Static UUID descriptors referenced by NimBLE GATT tables.
 static GAP_SVC_UUID: sys::ble_uuid16_t = uuid16(0x1800);
@@ -360,6 +374,13 @@ static AIR_CHR_UUID: [sys::ble_uuid128_t; 10] = [
     air_uuid(0x9ee4),
     air_uuid(0xc61c),
 ];
+
+#[cfg(feature = "cgm-eversense")]
+static E3_SVC_UUID: sys::ble_uuid128_t = uuid128(E3_SVC_UUID_LE);
+#[cfg(feature = "cgm-eversense")]
+static E3_REQ_UUID: sys::ble_uuid128_t = uuid128(E3_REQ_UUID_LE);
+#[cfg(feature = "cgm-eversense")]
+static E3_RSP_UUID: sys::ble_uuid128_t = uuid128(E3_RSP_UUID_LE);
 
 static TANDEM_SVC_UUID: sys::ble_uuid16_t = uuid16(0xfdfb);
 static TANDEM_FDFA_UUID: sys::ble_uuid16_t = uuid16(0xfdfa);
@@ -426,10 +447,13 @@ fn set_name(instance: u8) -> &'static str {
         } else {
             "pod"
         }
-    } else if ADV.lock().unwrap().cgm_air {
-        "CareSens Air"
     } else {
-        "Dexcom"
+        match ADV.lock().unwrap().cgm_kind {
+            #[cfg(feature = "cgm-eversense")]
+            CgmAdvKind::E3 => "Eversense E3",
+            CgmAdvKind::Air => "CareSens Air",
+            CgmAdvKind::Dexcom => "Dexcom",
+        }
     }
 }
 
@@ -698,6 +722,32 @@ extern "C" fn air_access(
     }
 }
 
+#[cfg(feature = "cgm-eversense")]
+extern "C" fn e3_access(
+    conn_handle: u16,
+    _attr_handle: u16,
+    ctxt: *mut sys::ble_gatt_access_ctxt,
+    _arg: *mut c_void,
+) -> c_int {
+    unsafe {
+        if (*ctxt).op as u32 != sys::BLE_GATT_ACCESS_OP_WRITE_CHR {
+            return sys::BLE_ATT_ERR_REQ_NOT_SUPPORTED as c_int;
+        }
+        let mut buf = [0u8; 32];
+        let len = match mbuf_flat((*ctxt).om, &mut buf) {
+            Ok(n) => n,
+            Err(rc) => return rc,
+        };
+        if conn_handle != CGM_CONNS[0].load(Ordering::Relaxed) {
+            return 0;
+        }
+        // Only a copy here: the protocol and the NVS save run on the E3
+        // service thread, never inside this callback.
+        crate::eversense_app::push_write(buf[..len].to_vec());
+        0
+    }
+}
+
 #[cfg(feature = "pump-ypso")]
 extern "C" fn ypso_access(
     conn_handle: u16,
@@ -867,6 +917,36 @@ extern "C" fn dana_write_access(
 }
 
 // ---- GATT service table builders ---------------------------------------------
+
+#[cfg(feature = "cgm-eversense")]
+fn build_e3_services() -> *const sys::ble_gatt_svc_def {
+    let chrs = vec![
+        sys::ble_gatt_chr_def {
+            uuid: &E3_REQ_UUID.u,
+            access_cb: Some(e3_access),
+            flags: (sys::BLE_GATT_CHR_F_WRITE | sys::BLE_GATT_CHR_F_WRITE_NO_RSP) as u16,
+            val_handle: std::ptr::addr_of_mut!(E3_REQ_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def {
+            uuid: &E3_RSP_UUID.u,
+            access_cb: Some(e3_access),
+            flags: sys::BLE_GATT_CHR_F_NOTIFY as u16,
+            val_handle: std::ptr::addr_of_mut!(E3_RSP_HANDLE),
+            ..Default::default()
+        },
+        sys::ble_gatt_chr_def::default(),
+    ];
+    leak_svcs(vec![
+        sys::ble_gatt_svc_def {
+            type_: sys::BLE_GATT_SVC_TYPE_PRIMARY as u8,
+            uuid: &E3_SVC_UUID.u,
+            characteristics: leak_chrs(chrs),
+            ..Default::default()
+        },
+        sys::ble_gatt_svc_def::default(),
+    ])
+}
 
 fn leak_svcs(svcs: Vec<sys::ble_gatt_svc_def>) -> *const sys::ble_gatt_svc_def {
     Box::leak(svcs.into_boxed_slice()).as_ptr()
@@ -1443,12 +1523,12 @@ fn pod_advertise_now() {
 }
 
 fn cgm_advertise_now() {
-    let (on, air, name, addr) = {
+    let (on, kind, name, addr) = {
         let st = ADV.lock().unwrap();
-        (st.cgm_on, st.cgm_air, st.cgm_name.clone(), st.cgm_addr)
+        (st.cgm_on, st.cgm_kind, st.cgm_name.clone(), st.cgm_addr)
     };
     if !SYNCED.load(Ordering::Relaxed)
-        || (!air && CGM_CONNS[0].load(Ordering::Relaxed) != CONN_NONE)
+        || (kind != CgmAdvKind::Air && CGM_CONNS[0].load(Ordering::Relaxed) != CONN_NONE)
     {
         return;
     }
@@ -1456,7 +1536,32 @@ fn cgm_advertise_now() {
         unsafe { adv_stop(CGM_INSTANCE, "not wanted now") };
         return;
     }
-    if air {
+    #[cfg(feature = "cgm-eversense")]
+    if kind == CgmAdvKind::E3 {
+        // Flags take 3 advertisement bytes and the service UUID 18, so the ten
+        // left hold the name ("D" and the serial) only when it is eight long;
+        // the scan response always carries it.
+        const ADV_MAX: usize = 31;
+        const FLAGS: usize = 3;
+        const UUID128: usize = 18;
+        let mut fields = sys::ble_hs_adv_fields::default();
+        fields.flags = (sys::BLE_HS_ADV_F_DISC_GEN | sys::BLE_HS_ADV_F_BREDR_UNSUP) as u8;
+        fields.uuids128 = &E3_SVC_UUID;
+        fields.num_uuids128 = 1;
+        fields.set_uuids128_is_complete(1);
+        if FLAGS + UUID128 + 2 + name.len() <= ADV_MAX {
+            fields.name = name.as_ptr();
+            fields.name_len = name.len() as u8;
+            fields.set_name_is_complete(1);
+        }
+        let mut rsp = sys::ble_hs_adv_fields::default();
+        rsp.name = name.as_ptr();
+        rsp.name_len = name.len() as u8;
+        rsp.set_name_is_complete(1);
+        unsafe { adv_start(CGM_INSTANCE, &fields, &rsp, Some(addr), Some(cgm_gap_event)) };
+        return;
+    }
+    if kind == CgmAdvKind::Air {
         let mut fields = sys::ble_hs_adv_fields::default();
         fields.flags = (sys::BLE_HS_ADV_F_DISC_GEN | sys::BLE_HS_ADV_F_BREDR_UNSUP) as u8;
         fields.uuids128 = &AIR_SVC_SCAN;
@@ -2114,11 +2219,31 @@ unsafe fn air_gap_event(ev: &sys::ble_gap_event) {
     }
 }
 
-unsafe fn cgm_link_up(h: u16, air: bool) {
+// Which CGM owns the second advertising set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CgmLink {
+    Dexcom,
+    Air,
+    E3,
+}
+
+fn cgm_link_kind() -> CgmLink {
+    #[cfg(feature = "cgm-eversense")]
+    if crate::eversense_app::is_active() {
+        return CgmLink::E3;
+    }
+    if crate::cgm_app::is_air() {
+        CgmLink::Air
+    } else {
+        CgmLink::Dexcom
+    }
+}
+
+unsafe fn cgm_link_up(h: u16, link: CgmLink) {
     if cgm_slot(h) >= 0 || !link_exists(h) {
         return;
     }
-    let max_slots = if air { AIR_CONNS } else { 1 };
+    let max_slots = if link == CgmLink::Air { AIR_CONNS } else { 1 };
     let mut slot = None;
     for i in 0..max_slots {
         if CGM_CONNS[i].load(Ordering::Relaxed) == CONN_NONE {
@@ -2131,7 +2256,7 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
         return;
     };
     CGM_CONNS[slot].store(h, Ordering::Relaxed);
-    if air {
+    if link == CgmLink::Air {
         #[cfg(feature = "cgm-air")]
         {
             security_air();
@@ -2154,6 +2279,11 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
         }
         return;
     }
+    if link == CgmLink::E3 {
+        #[cfg(feature = "cgm-eversense")]
+        crate::eversense_app::on_connect();
+        return;
+    }
     security_for(false);
     #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
     crate::cgm_app::on_connect();
@@ -2162,12 +2292,13 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
 extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -> c_int {
     unsafe {
         let ev = &*event;
-        let air = crate::cgm_app::is_air();
+        let link = cgm_link_kind();
+        let air = link == CgmLink::Air;
         match ev.type_ as u32 {
             sys::BLE_GAP_EVENT_CONNECT => {
                 let c = ev.__bindgen_anon_1.connect;
                 if connect_up(ev) {
-                    cgm_link_up(c.conn_handle, air);
+                    cgm_link_up(c.conn_handle, link);
                 } else if cgm_slot(c.conn_handle) < 0 {
                     cgm_advertise_now();
                 }
@@ -2206,7 +2337,7 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
             sys::BLE_GAP_EVENT_ADV_COMPLETE => {
                 let h = adv_link(ev);
                 if h != CONN_NONE {
-                    cgm_link_up(h, air);
+                    cgm_link_up(h, link);
                 }
                 let reason = ev.__bindgen_anon_1.adv_complete.reason;
                 let restart = ADV.lock().unwrap().cgm_watch.ended(reason);
@@ -2230,6 +2361,9 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                     if slot >= 0 {
                         crate::cgm_app::air_on_disconnect(slot as usize);
                     }
+                } else if link == CgmLink::E3 {
+                    #[cfg(feature = "cgm-eversense")]
+                    crate::eversense_app::on_disconnect();
                 } else {
                     #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
                     crate::cgm_app::on_disconnect();
@@ -2239,6 +2373,14 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                 #[cfg(feature = "cgm-air")]
                 if air {
                     air_gap_event(ev);
+                    return 0;
+                }
+                #[cfg(feature = "cgm-eversense")]
+                if link == CgmLink::E3 {
+                    let sub = ev.__bindgen_anon_1.subscribe;
+                    if sub.attr_handle == E3_RSP_HANDLE {
+                        crate::eversense_app::on_subscribe(sub.cur_notify() != 0);
+                    }
                     return 0;
                 }
                 #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
@@ -2260,7 +2402,20 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                     }
                 }
             }
-            sys::BLE_GAP_EVENT_PASSKEY_ACTION | sys::BLE_GAP_EVENT_MTU =>
+            sys::BLE_GAP_EVENT_MTU => {
+                #[cfg(feature = "cgm-air")]
+                if air {
+                    air_gap_event(ev);
+                }
+                #[cfg(feature = "cgm-eversense")]
+                if link == CgmLink::E3 {
+                    let m = ev.__bindgen_anon_1.mtu;
+                    if cgm_slot(m.conn_handle) == 0 {
+                        crate::eversense_app::set_mtu(m.value);
+                    }
+                }
+            }
+            sys::BLE_GAP_EVENT_PASSKEY_ACTION =>
             {
                 #[cfg(feature = "cgm-air")]
                 if air {
@@ -2582,6 +2737,11 @@ extern "C" fn on_sync() {
 extern "C" fn on_reset(reason: c_int) {
     log::warn!("ble: Bluetooth host reset: {reason}");
     SYNCED.store(false, Ordering::SeqCst);
+    for slot in CGM_CONNS.iter() {
+        slot.store(CONN_NONE, Ordering::Relaxed);
+    }
+    #[cfg(feature = "cgm-eversense")]
+    crate::eversense_app::reset_link();
 }
 
 extern "C" fn host_task(_arg: *mut c_void) {
@@ -2594,6 +2754,12 @@ extern "C" fn host_task(_arg: *mut c_void) {
 // ---- public API --------------------------------------------------------------
 
 pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
+    #[cfg(feature = "cgm-eversense")]
+    crate::eversense_app::set_radio(crate::eversense_app::RadioHooks {
+        send: e3_send,
+        advertise: e3_advertise,
+        disconnect: e3_disconnect,
+    });
     unsafe {
         drop_stale_local_irk();
         YPSO_MODE.store(pump_mode == PUMP_YPSO, Ordering::Relaxed);
@@ -2653,6 +2819,8 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         tables.push(build_cgm_services());
         #[cfg(feature = "cgm-air")]
         tables.push(build_air_services());
+        #[cfg(feature = "cgm-eversense")]
+        tables.push(build_e3_services());
 
         for tbl in tables {
             assert_eq!(
@@ -2665,6 +2833,7 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         ble_store_config_init();
         sys::nimble_port_freertos_init(Some(host_task));
     }
+    spawn_house();
 }
 
 pub fn passkey() -> i32 {
@@ -2677,6 +2846,33 @@ pub fn pod_connected() -> bool {
 
 pub fn medtrum_connected() -> bool {
     MEDTRUM_CONN.load(Ordering::Relaxed) != CONN_NONE
+}
+
+/// The single driver of `adv_watch()` and `diag_line()`.
+///
+/// It lives here rather than in `cgm_app`'s tick because that tick is only
+/// compiled for Dexcom/Air: an E3-only image would lose the watchdog's grace
+/// path and stop advertising after a connect that never lands. Two drivers
+/// would double-advance `AdvWatch` and break the grace timing.
+fn spawn_house() {
+    let _ = thread::Builder::new()
+        .name("ble-house".into())
+        .stack_size(4096)
+        .spawn(|| {
+            let mut i = 0u32;
+            loop {
+                // `adv_watch` itself no-ops until sync; skip the diag line too
+                // so host startup does not log "radio not synced" every second.
+                if SYNCED.load(Ordering::Relaxed) {
+                    adv_watch(json_util::now_s());
+                    if i.is_multiple_of(60) {
+                        diag_line();
+                    }
+                }
+                i = i.wrapping_add(1);
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
 }
 
 pub fn adv_watch(now: i64) {
@@ -2699,8 +2895,9 @@ pub fn adv_watch(now: i64) {
         let pump_active = unsafe { sys::ble_gap_ext_adv_active(POD_INSTANCE) != 0 };
         let pd = st.pump_watch.due(pump_wanted, pump_active, now);
 
-        let cgm_wanted =
-            st.cgm_on && (st.cgm_air || CGM_CONNS[0].load(Ordering::Relaxed) == CONN_NONE);
+        let cgm_wanted = st.cgm_on
+            && (st.cgm_kind == CgmAdvKind::Air
+                || CGM_CONNS[0].load(Ordering::Relaxed) == CONN_NONE);
         let cgm_active = unsafe { sys::ble_gap_ext_adv_active(CGM_INSTANCE) != 0 };
         let cd = st.cgm_watch.due(cgm_wanted, cgm_active, now);
         (pd, cd)
@@ -2935,7 +3132,9 @@ pub fn cgm_advertise(on: bool, name: &str, addr: &[u8; 6]) {
     {
         let mut st = ADV.lock().unwrap();
         st.cgm_on = on;
-        st.cgm_air = false;
+        if on {
+            st.cgm_kind = CgmAdvKind::Dexcom;
+        }
         st.cgm_name = name.to_string();
         st.cgm_addr = *addr;
     }
@@ -2970,7 +3169,9 @@ pub fn air_advertise(on: bool, name: &str, addr: &[u8; 6]) {
     {
         let mut st = ADV.lock().unwrap();
         st.cgm_on = on;
-        st.cgm_air = true;
+        if on {
+            st.cgm_kind = CgmAdvKind::Air;
+        }
         st.cgm_name = name.to_string();
         st.cgm_addr = *addr;
     }
@@ -2995,6 +3196,40 @@ pub fn air_forget(peer: &AirPeer) {
         "ble: CareSens Air keys for ..{:02X} forgotten ({rc})",
         peer.val[0]
     );
+}
+
+// ---- Eversense E3 adapter hooks ----------------------------------------------
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_send(data: &[u8]) {
+    let h = unsafe { E3_RSP_HANDLE };
+    notify(CGM_CONNS[0].load(Ordering::Relaxed), h, data);
+}
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_disconnect() {
+    let c = CGM_CONNS[0].load(Ordering::Relaxed);
+    if c != CONN_NONE {
+        unsafe {
+            let _ =
+                sys::ble_gap_terminate(c, sys::ble_error_codes_BLE_ERR_REM_USER_CONN_TERM as u8);
+        }
+    }
+}
+
+#[cfg(feature = "cgm-eversense")]
+pub fn e3_advertise(on: bool, name: &str, addr: &[u8; 6]) {
+    {
+        let mut st = ADV.lock().unwrap();
+        st.cgm_on = on;
+        // A teardown says the set is off, not that the E3 owns it.
+        if on {
+            st.cgm_kind = CgmAdvKind::E3;
+        }
+        st.cgm_name = name.to_string();
+        st.cgm_addr = *addr;
+    }
+    cgm_advertise_now();
 }
 
 // ---- Medtrum adapter hooks ---------------------------------------------------

@@ -252,7 +252,7 @@ async function refreshBoard(){
       const sAir = airSent(c);
       oV('ovCgmValue', sAir ? sAir.words : (c.last && c.last.glucose ? c.last.glucose : c.glucose)+' mg/dL'+trendText(c.last).short);
       oV('ovCgmNote', (c.connected ? 'phone connected' : c.advertising ? 'advertising' : 'waiting')
-        +' · '+(c.kind===7 ? 'code '+c.id : 'transmitter '+c.id));
+        +' · '+(c.kind===7 ? 'code '+c.id : 'transmitter '+(c.id || c.serial));
     }
   } catch(e) {}
 }
@@ -286,7 +286,7 @@ function posixTZ(){
 } catch(e){} })();
 
 const CGM_STATES = {1:'Stopped',2:'Warm-up',4:'Needs first calibration',5:'Needs second calibration',6:'OK',7:'Needs calibration',16:'Session failed',18:'Temporary issue',24:'Expired',25:'Sensor failed',26:'Session ended'};
-const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air'};
+const KINDS = {0:'No CGM',6:'Dexcom G6',7:'Dexcom G7',10:'CareSens Air',12:'Eversense E3'};
 let cgmEdited = {}, cgmStatus = null, cgmFetched = 0, cgmFetchedAt = 0;
 ['cgmGlucoseIn','cgmTrendIn','cgmStateIn','cgmBattery','g6Id','cgmSourceIn','cgmIsfIn','cgmIcrIn','cgmBasalIn',
  'airChangesIn','airConnsIn','airPrevIn','airSameIn','airSwIn','airHsIn','airAcceptStartIn','airAcceptTimeIn','airPushIn',
@@ -306,7 +306,7 @@ document.querySelectorAll('#cgmSel button').forEach(b=>b.onclick=()=>{
   const k = +b.dataset.kind;
   const g6El = $('g6Id');
   const id = k===6 && g6El ? g6El.value.trim().toUpperCase() : '';
-  const what = k===6 ? (id ? 'a G6 transmitter '+id : 'a new G6 transmitter') : k===7 ? 'a new G7 sensor' : k===10 ? 'a new CareSens Air (simulated)' : 'no CGM';
+  const what = k===6 ? (id ? 'a G6 transmitter '+id : 'a new G6 transmitter') : k===7 ? 'a new G7 sensor' : k===10 ? 'a new CareSens Air (simulated)' : k===12 ? 'a new Eversense E3 (simulated)' : 'no CGM';
   if(k && !sure('Start '+what+'? Use it only with a test phone that controls no real pump or pod.')) return;
   if(k===10 && typeof airNew==='function'){ airNew(); return; }
   cgmSend({command:'cgmNew', kind:k, id:id}, k ? 'Started '+what : 'CGM off');

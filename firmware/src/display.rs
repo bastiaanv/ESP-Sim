@@ -98,11 +98,28 @@ mod inner {
             info.n_sims += 1;
         }
 
-        let mut cgm = SimStatus::default();
-        if crate::cgm_app::display_status(&mut cgm) {
+        if let Some(cgm) = cgm_status() {
             info.sims[usize::from(info.n_sims)] = cgm;
             info.n_sims += 1;
         }
+    }
+
+    // The CGM block. The persisted kind answers first; when it says none the
+    // E3 may still be running, since the panel's choice lives in the
+    // Eversense adapter rather than in the Dexcom/Air state machine.
+    fn cgm_status() -> Option<SimStatus> {
+        let mut s = SimStatus::default();
+        if crate::cgm_app::display_status(&mut s) {
+            return Some(s);
+        }
+        #[cfg(feature = "cgm-eversense")]
+        {
+            let mut e3 = SimStatus::default();
+            if crate::eversense_app::display_status(&mut e3) {
+                return Some(e3);
+            }
+        }
+        None
     }
 
     pub fn start(pump_kind: u8) {

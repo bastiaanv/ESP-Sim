@@ -17,6 +17,7 @@ default = [
     "cgm-dexcom",
     "cgm-person",
     "cgm-air",
+    "cgm-eversense",
     "usb-control",
 ]
 esp32s3 = []
@@ -31,6 +32,7 @@ cgm-dexcom = ["dep:espsim-cgm", "espsim-cgm/dexcom"]
 cgm-person = ["cgm-dexcom", "espsim-cgm/person"]
 cgm-air = ["dep:espsim-cgm", "espsim-cgm/air"]
 cgm-air-replay = ["cgm-air", "espsim-cgm/air-replay"]
+cgm-eversense = ["dep:espsim-cgm", "espsim-cgm/eversense"]
 display = []
 usb-control = []
 

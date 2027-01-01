@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   firmware:
-    name: Firmware (${{ matrix.chip }})
+    name: Firmware (${{ matrix.chip }}, ${{ matrix.variant }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -20,12 +20,26 @@ jobs:
         include:
           - chip: ESP32-S3
             mcu: esp32s3
+            variant: default
             target: xtensa-esp32s3-espidf
             partitions: partitions.csv
             flash: 8mb
             features: ""
+          # The same board with only the Eversense E3 CGM: the narrowest
+          # feature set the E3 is built in, so a cfg that assumes the Dexcom
+          # or Air modules are present fails here rather than at the bench.
+          - chip: ESP32-S3
+            mcu: esp32s3
+            variant: e3
+            target: xtensa-esp32s3-espidf
+            partitions: partitions.csv
+            flash: 8mb
+            features: >-
+              --no-default-features
+              --features esp32s3,cgm-eversense
           - chip: ESP32-C3
             mcu: esp32c3
+            variant: default
             target: riscv32imc-esp-espidf
             partitions: partitions_4mb.csv
             flash: 4mb
@@ -33,6 +47,16 @@ jobs:
             features: >-
               --no-default-features
               --features esp32c3,pump-dash,pump-o5,cgm-dexcom,cgm-person,display,usb-control
+          # 400 KB of SRAM and no PSRAM: the E3 has to fit there as well.
+          - chip: ESP32-C3
+            mcu: esp32c3
+            variant: e3
+            target: riscv32imc-esp-espidf
+            partitions: partitions_4mb.csv
+            flash: 4mb
+            features: >-
+              --no-default-features
+              --features esp32c3,cgm-eversense
     steps:
       - uses: actions/checkout@v4
       - name: Build tools
@@ -63,11 +87,11 @@ jobs:
         working-directory: firmware
         run: |
           espflash save-image --chip ${{ matrix.mcu }} --flash-size ${{ matrix.flash }} --partition-table ${{ matrix.partitions }} \
-            target/${{ matrix.target }}/release/espsim-firmware espsim-${{ matrix.mcu }}.bin
+            target/${{ matrix.target }}/release/espsim-firmware espsim-${{ matrix.mcu }}-${{ matrix.variant }}.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.mcu }}
-          path: firmware/espsim-${{ matrix.mcu }}.bin
+          name: firmware-${{ matrix.mcu }}-${{ matrix.variant }}
+          path: firmware/espsim-${{ matrix.mcu }}-${{ matrix.variant }}.bin
 
   lint:
     name: Format and lint
@@ -84,6 +108,7 @@ jobs:
       - run: cargo fmt --check
         working-directory: firmware
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p espsim-cgm --features eversense --all-targets --locked -- -D warnings
 
   host-tests:
     name: Host tests
@@ -93,6 +118,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - run: cargo test -p espsim-cgm --features eversense --locked
+      # The E3's differential tests compile the vendored C reference with `cc`,
+      # so they need a C compiler; the workspace run above covers them, and this
+      # names them so a broken include or a C-only regression is obvious.
+      - run: cargo test -p espsim-e3-diff --locked
 
   tandem-against-faketandem:
     name: Tandem pump against faketandem

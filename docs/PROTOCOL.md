@@ -146,8 +146,8 @@ Every HTTP API endpoint and USB command resolves to a single `CommandRoute` hand
 | `TandemCommand` | `POST /tandem` | `tandem.command` | 512 B cap |
 | `DanaStatus` | `GET /dana` | `dana.status` | Sooil Dana-i status |
 | `DanaCommand` | `POST /dana` | `dana.command` | 512 B cap |
-| `CgmStatus` | `GET /cgm/status`, `GET /g7/status` | `cgm.status`, `g7.status` | Dexcom G6/G7, virtual person, CareSens Air |
-| `CgmCommand` | `POST /cgm/command`, `POST /g7/command` | `cgm.command`, `g7.command` | 512 B cap |
+| `CgmStatus` | `GET /cgm/status`, `GET /g7/status` | `cgm.status`, `g7.status` | Dexcom G6/G7, virtual person, CareSens Air, Eversense E3 (`kind` 12) |
+| `CgmCommand` | `POST /cgm/command`, `POST /g7/command` | `cgm.command`, `g7.command` | 512 B cap; E3 requests carry `kind` 12 |
 | `SettingsStatus` | `GET /settings/status` | `settings.status` | Wi-Fi/AP, IP, clock, TZ, firmware, pump, SRAM/PSRAM |
 | `SettingsWifi` | `POST /settings/wifi`, `POST /wifi` | `settings.wifi`, `wifi.set` | 512 B cap; saves creds and restarts |
 | `SettingsForget` | `POST /settings/forget` | `settings.forget`, `forget` | Clears saved Wi-Fi and restarts |
@@ -257,3 +257,97 @@ Whenever you change any of the layers below, update the corresponding documentat
 1. Update `CommandRoute::{from_usb_cmd, from_http, all_usb_commands}` and unit tests in [`crates/espsim-protocol/src/lib.rs`](../crates/espsim-protocol/src/lib.rs).
 2. Register the URI in `firmware/src/http.rs` (checking `max_uri_handlers` and body size cap) and dispatch in `firmware/src/router.rs`.
 3. Update Section 3 of this file (`docs/PROTOCOL.md`), [`docs/WEB_AND_USB_API.md`](WEB_AND_USB_API.md), and [`.agents/skills/espsim-control/SKILL.md`](../.agents/skills/espsim-control/SKILL.md) if transport behavior or supported commands changed.
+
+### Adding or changing an Eversense E3 command or register
+1. Add the command to `answer` in [`crates/espsim-cgm/src/eversense/commands.rs`](../crates/espsim-cgm/src/eversense/commands.rs), or the register to `read`/`write` in [`registers.rs`](../crates/espsim-cgm/src/eversense/registers.rs).
+2. If the C simulator can answer it too, add the same scripted request to `crates/espsim-e3-diff/tests/differential.rs` so the bytes stay compared.
+3. Update Section 6 of this file (`docs/PROTOCOL.md`) and the bullet list in [`docs/DEVICES.md`](DEVICES.md#eversense-e3).
+
+---
+
+## 6. Eversense E3 Transmitter Commands
+
+Source of truth: [`crates/espsim-cgm/src/eversense/`](../crates/espsim-cgm/src/eversense) (`commands.rs`, `registers.rs`, `codec.rs`). The BLE side — service `c3230001-9308-47ae-ac12-3d030892a211`, request `6eb0f021-a7ba-7e7d-66c9-6d813f01d273`, response `6eb0f024-bd60-7aaa-25a7-0029573f4f23` — is in [`docs/DEVICES.md`](DEVICES.md#eversense-e3).
+
+Unlike the control protocol above, these bytes go to and from the simulated transmitter over GATT, in the E3's own framing.
+
+### Request & answer framing
+
+- A request is `command, arguments…, CRC-16/CCITT-FALSE` (poly `0x1021`, init `0xffff`, no final xor, MSB-first) over every byte before it, appended **little-endian**. Anything shorter than a command byte and its CRC (3 bytes) is answered with error 5.
+- An answer repeats the command with bit 7 set (`0x01` → `0x81`), in **one** notification. Fixed-length answers are zero-padded to their length.
+- A failure is `0x80, command, code, 0x00, CRC`: code 3 unknown command or register (or a register read at the wrong width), 4 bad CRC, 5 bad length.
+- One answer per request, held until the next service tick. A request that arrives before the previous answer went out drops that answer (logged); an answer whose length plus the 3-byte ATT notification header exceeds the negotiated MTU is dropped rather than truncated.
+- While a central is subscribed, `0x50` (3 bytes: id + CRC) is pushed every 60 seconds, and again when a reading lands. There is one outstanding push at a time.
+
+### Requests
+
+| Command | Answer | Arguments | Answer body |
+|---|---|---|---|
+| `0x01` PING | `0x81` | — | serial as `u32` LE (the 7 digits, which must parse as a number) |
+| `0x07` SET_DATETIME | `0x87` | 7 B: date 2, time 2, zone minutes 2, sign 1 | — (stores the offset from the board clock and the zone; non-zero sign byte = negative zone) |
+| `0x08` CURRENT_GLUCOSE | `0x88` | — | 14 B: record `u24` @1, date 2 @4, time 2 @6, glucose `u16` @9, trend 1 @13 |
+| `0x0E` GLUCOSE_RANGE | `0x8E` | — | 7 B: first record `u24` @1, last record `u24` @4 (`0`/`0` when the ring is empty) |
+| `0x10` ALERTS_STATUS | `0x90` | — | 14 B, zeros (see the alarm registers below) |
+| `0x17` BG_RANGE | `0x97` | — | 5 B, zeros |
+| `0x19` GET_DATETIME | `0x99` | — | 8 B: date 2, time 2, zone minutes 2 (`encode_time`), sign 1 |
+| `0x2A` READ_1 | `0xAA` | register `u24` | address `u24` @1, value 1 B @4 |
+| `0x2C` READ_2 | `0xAC` | register `u24` | address `u24` @1, value 2 B @4 |
+| `0x2E` READ_4 | `0xAE` | register `u24` | address `u24` @1, value 4 B @4 |
+| `0x2B` WRITE_1 | `0xAB` | register `u24`, value 1 B | address `u24` @1 |
+| `0x2D` WRITE_2 | `0xAD` | register `u24`, value 2 B | address `u24` @1 |
+| `0x2F` WRITE_4 | `0xAF` | register `u24`, value 4 B | address `u24` @1 |
+| `0x3C` CALIBRATE | `0xBC` | 10 B: date 2, time 2, 4 unused, glucose `u16` @8 | — (counts a calibration, keeps the last value and date) |
+| `0x69` SAVE_BONDING | `0xE9` | — | — (accepted, nothing is bonded) |
+| `0x70` GLUCOSE_LOG | `0xF0` | record `u24`, sent twice by the kit (the first counts) | 10 B: record `u24` @1, date 2 @4, time 2 @6, glucose `u16` @8; error 5 for a record outside the ring |
+| `0x76` ENTER_DIAG | `0xF6` | — | — |
+| `0x77` EXIT_DIAG | `0xF7` | — | — |
+| `0x50` keep-alive (push only) | — | — | 3 B: `0x50` + CRC |
+
+Dates are two packed bytes — day `b0 & 0x1f`, month `(b0 >> 5) + 8·(b1 & 1)`, year `2000 + (b1 >> 1)` — and times are two more: second `2·(b0 & 0x1f)`, minute `((b0 >> 5) & 7) + 8·(b1 & 7)`, hour `b1 >> 3`. A four-byte date+time field is date then time. Seconds are therefore even.
+
+### Register map
+
+`0x55` is the one-byte "true"; every other value is "off". Register addresses are `u24` arguments, and anything above `0xffff` is error 3.
+
+| Address | Width | Access | Default | Value |
+|---|---|---|---|---|
+| `0x000A` | 4 | R | `"6.03"` | Software version, ASCII (a made-up E3 firmware) |
+| `0x00A2` | 4 | R | `"0001"` | Software version, extension |
+| `0x0137` | 1 | R | `0` | MMA features (none) |
+| `0x0406` | 1 | R | — | Battery as an index into `0, 5, 10, 25, 35, 45, 55, 65, 75, 85, 95, 100 %` |
+| `0x040A` | 1 | R | `0` | Calibration readiness: always ready |
+| `0x0470` | 2 | R | — | Next calibration date (last calibration + 24 h, or insertion) |
+| `0x0472` | 2 | R | — | Next calibration time |
+| `0x0496` | 1 | R | `0x55` | One calibration per phase |
+| `0x049D` | 2 | R | — | Raw signal, panel percent × 10 |
+| `0x088C` | 4 | R | random | Sensor id, its first 4 bytes |
+| `0x0890` | 2 | R | — | Insertion date |
+| `0x0892` | 2 | R | — | Insertion time |
+| `0x089C` | 1 | R | `2` | Calibration phase: daily |
+| `0x08A1` | 2 | R | `0` | Calibrations in this phase (counts `0x3C`) |
+| `0x08A3` | 2 | R | — | Last calibration date |
+| `0x08A5` | 2 | R | — | Last calibration time |
+| `0x08B2` | 2 | R/W | `300` | BLE disconnect reminder, seconds |
+| `0x0902` | 1 | R/W | `0x55` | Vibrate |
+| `0x0B4B` | 4 | R/W | — | App version, stored as written (the panel renders it) |
+| `0x1011` | 1 | R/W | `25` | Rate-fall threshold, mg/dL per minute |
+| `0x1012` | 1 | R/W | `25` | Rate-rise threshold |
+| `0x1021` | 1 | R/W | `20` | Predicted-fall time, minutes |
+| `0x1022` | 1 | R/W | `20` | Predicted-rise time |
+| `0x1025` | 1 | R/W | `0` | Rate-fall alert on |
+| `0x1026` | 1 | R/W | `0` | Rate-rise alert on |
+| `0x1027` | 1 | R/W | `0` | Predicted-low alert on |
+| `0x1028` | 1 | R/W | `0` | Predicted-high alert on |
+| `0x1029` | 1 | R/W | `0x55` | High alert on |
+| `0x1032` | 1 | R/W | `15` | Low repeat, day, minutes |
+| `0x1033` | 1 | R/W | `30` | High repeat, day, minutes |
+| `0x1102` | 2 | R/W | `70` | Low target, mg/dL |
+| `0x1104` | 2 | R/W | `180` | High target, mg/dL |
+| `0x110A` | 2 | R/W | `65` | Low alert, mg/dL |
+| `0x110C` | 2 | R/W | `250` | High alert, mg/dL |
+| `0x110E` | 1 | R/W | `15` | Low repeat, night, minutes (shares the day value) |
+| `0x110F` | 1 | R/W | `30` | High repeat, night, minutes (shares the day value) |
+
+A read at the wrong width for the register, a write to a read-only register, and any address not in the table are error 3. Nothing alerts: the registers hold what the app wrote and read it back.
+
+`/cgm/status` reports the transmitter as `{"kind": 12, "e3": {…}}` when the panel selected it; the command names, `cgmGlucose` included, are in [`docs/WEB_AND_USB_API.md`](WEB_AND_USB_API.md).

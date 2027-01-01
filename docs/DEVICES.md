@@ -111,6 +111,38 @@ Version 2 recordings (`AIRRPL2`) include expected app display values (glucose, o
 
 ---
 
+## Eversense E3
+
+Compiled with `cgm-eversense` in `crates/espsim-cgm/src/eversense` (add `eversense` to `espsim-config`'s `--cgms` list). In the control panel's *CGM* page, choose *Eversense E3* (`kind` 12 in `/cgm/command`): the board stops the Dexcom/CareSens CGM and advertises as an E3 transmitter from a random static address of its own, with the pump (if any) still on its own advertising set.
+
+> **Use a test phone.** Readings are made up. Never let an app that controls a real pump or pod read them.
+
+"Eversense" is Senseonics' trademark. This simulator is an independent tool, not made, checked, or endorsed by Senseonics. Its protocol was derived from [EversenseKit](https://github.com/loopandlearn/EversenseKit)'s parsers and has never been compared against a real transmitter.
+
+- **GATT:** service `c3230001-9308-47ae-ac12-3d030892a211`, requests written to `6eb0f021-a7ba-7e7d-66c9-6d813f01d273` (write with and without response), answers notified on `6eb0f024-bd60-7aaa-25a7-0029573f4f23` (notify only, not readable). The service carries nothing else: no device-information cluster, no readable serial — the serial comes from `PING`.
+- **Advertising:** name `D` followed by the 7-digit serial (`9` and six random digits), from the random static address in the saved state. It runs while no phone is connected and stops for the length of a connection and of a signal loss.
+- **No pairing:** the transmitter bonds with nobody and asks nobody to pair; any central that subscribes receives the notifications. That matches what the kit's central does, and leaves the passkey path to the YpsoPump, CareSens Air and Dana simulators.
+- **Framing:** command byte, arguments, then CRC-16/CCITT-FALSE (init `0xffff`, no final xor) over everything before it, little-endian. One request gets exactly one answer, in one notification: the command with bit 7 set (`0x01` → `0x81`), or `0x80, command, code` for a failure (3 unknown command or register, 4 bad CRC, 5 bad length). A request that arrives before the last answer went out drops that answer (logged), and an answer that no longer fits the negotiated MTU is dropped rather than truncated.
+- **Command and register tables:** [PROTOCOL.md](PROTOCOL.md#6-eversense-e3-transmitter-commands) — the 18 requests it answers, and the serial-flash registers those requests read and write.
+- **Readings:** one every 5 minutes into a 144-record (12-hour) ring, numbered from 1 and timed from the transmitter's own clock. The panel's glucose is the centre of a one-hour sine wave whose amplitude comes from the trend (tenths of mg/dL per minute, ±50), clamped to 40–400 mg/dL; the trend byte in each record is 1 (falling fast, ≤ −10), 2 (falling, ≤ −5), 4 (flat), 8 (rising, ≥ 5), 16 (rising fast, ≥ 10).
+- **Keep-alive:** while a phone is subscribed, `0x50` goes out every 60 seconds; a new reading is announced through the same push rather than a message of its own.
+- **Session:** 180 days from activation. After that the readings stop and the radio keeps answering — the transmitter does not delete its history.
+- **Clock:** `SET_DATETIME` (0x07) stores the offset from the board's clock and the zone in minutes, negative when the sign byte is non-zero; every record timestamp and every date register follows it, and a reboot keeps both.
+- **Calibrations:** `CALIBRATE` (0x3C) counts, and keeps the last value and date; the calibration phase reads as daily and `calReadiness` always says ready, so an app is never asked to wait.
+- **Persistence:** the whole state (serial, sensor id, address, records, alarms, clock) is one versioned, CRC-checked blob in NVS (`e3st`), and `e3on` remembers whether the panel selected the E3. A reboot resumes the same sensor with its ring; a blob from another version is discarded and a fresh sensor takes its place.
+
+### Not implemented
+
+- **Eversense 365:** the chunked message framing and `AuthenticateV2` handshake the 365 uses. The simulator answers E3 requests as the kit parses them; a 365 driver will not get through.
+- **Alarms:** the threshold and on/off registers the app writes are stored and read back, but nothing is alerted, vibrated, or pushed — the vibrate and repeat registers are state only.
+- **The virtual person:** `cgm-person` drives the Dexcom/CareSens model, not this one. The E3's glucose and trend come from the panel (or `/cgm/command`'s `cgmGlucose`), and force-reading comes from the same page.
+
+Provenance: `crates/espsim-e3-diff` compiles the C simulator's own `eversense.c` and drives it and the Rust core through the same scripted requests, clock and random stream, comparing every notification byte for byte (`cargo test -p espsim-e3-diff`).
+
+API: `GET /cgm/status` (reports `kind: 12` with the transmitter's state), `POST /cgm/command` — see [WEB_AND_USB_API.md](WEB_AND_USB_API.md).
+
+---
+
 ## YpsoPump
 
 Compiled with `pump-ypso` in `crates/espsim-ypso`. Switch to *YpsoPump* and pick a firmware version in the *Pump* page; the board restarts as a YpsoPump (one pump at a time, plus the CGM).

@@ -11,10 +11,13 @@ dexcom = []
 person = []
 air = []
 air-replay = ["air"]
+eversense = ["dep:serde", "dep:postcard", "serde?/alloc", "postcard?/alloc"]
 
 [dependencies]
 espsim-crypto = { path = "../espsim-crypto" }
 libm.workspace = true
+postcard = { version = "1", default-features = false, optional = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 aes.workspace = true

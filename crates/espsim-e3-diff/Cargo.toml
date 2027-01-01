@@ -1,0 +1,13 @@
+[package]
+name = "espsim-e3-diff"
+description = "Differential tests: the vendored C eversense.c against the Rust E3 core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+espsim-cgm = { path = "../espsim-cgm", default-features = false, features = ["eversense"] }
+
+[build-dependencies]
+cc = "1"
