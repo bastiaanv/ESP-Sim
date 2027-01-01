@@ -6,10 +6,6 @@
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
-// The BLE layer registers the radio hooks and calls the link hooks next; until
-// it does, they are unreachable from the firmware.
-#![allow(dead_code)]
-
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;

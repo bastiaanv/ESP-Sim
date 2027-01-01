@@ -2214,11 +2214,31 @@ unsafe fn air_gap_event(ev: &sys::ble_gap_event) {
     }
 }
 
-unsafe fn cgm_link_up(h: u16, air: bool) {
+// Which CGM owns the second advertising set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CgmLink {
+    Dexcom,
+    Air,
+    E3,
+}
+
+fn cgm_link_kind() -> CgmLink {
+    #[cfg(feature = "cgm-eversense")]
+    if crate::eversense_app::is_active() {
+        return CgmLink::E3;
+    }
+    if crate::cgm_app::is_air() {
+        CgmLink::Air
+    } else {
+        CgmLink::Dexcom
+    }
+}
+
+unsafe fn cgm_link_up(h: u16, link: CgmLink) {
     if cgm_slot(h) >= 0 || !link_exists(h) {
         return;
     }
-    let max_slots = if air { AIR_CONNS } else { 1 };
+    let max_slots = if link == CgmLink::Air { AIR_CONNS } else { 1 };
     let mut slot = None;
     for i in 0..max_slots {
         if CGM_CONNS[i].load(Ordering::Relaxed) == CONN_NONE {
@@ -2231,7 +2251,7 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
         return;
     };
     CGM_CONNS[slot].store(h, Ordering::Relaxed);
-    if air {
+    if link == CgmLink::Air {
         #[cfg(feature = "cgm-air")]
         {
             security_air();
@@ -2254,6 +2274,11 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
         }
         return;
     }
+    if link == CgmLink::E3 {
+        #[cfg(feature = "cgm-eversense")]
+        crate::eversense_app::on_connect();
+        return;
+    }
     security_for(false);
     #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
     crate::cgm_app::on_connect();
@@ -2262,12 +2287,13 @@ unsafe fn cgm_link_up(h: u16, air: bool) {
 extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -> c_int {
     unsafe {
         let ev = &*event;
-        let air = crate::cgm_app::is_air();
+        let link = cgm_link_kind();
+        let air = link == CgmLink::Air;
         match ev.type_ as u32 {
             sys::BLE_GAP_EVENT_CONNECT => {
                 let c = ev.__bindgen_anon_1.connect;
                 if connect_up(ev) {
-                    cgm_link_up(c.conn_handle, air);
+                    cgm_link_up(c.conn_handle, link);
                 } else if cgm_slot(c.conn_handle) < 0 {
                     cgm_advertise_now();
                 }
@@ -2306,7 +2332,7 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
             sys::BLE_GAP_EVENT_ADV_COMPLETE => {
                 let h = adv_link(ev);
                 if h != CONN_NONE {
-                    cgm_link_up(h, air);
+                    cgm_link_up(h, link);
                 }
                 let reason = ev.__bindgen_anon_1.adv_complete.reason;
                 let restart = ADV.lock().unwrap().cgm_watch.ended(reason);
@@ -2330,6 +2356,9 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                     if slot >= 0 {
                         crate::cgm_app::air_on_disconnect(slot as usize);
                     }
+                } else if link == CgmLink::E3 {
+                    #[cfg(feature = "cgm-eversense")]
+                    crate::eversense_app::on_disconnect();
                 } else {
                     #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
                     crate::cgm_app::on_disconnect();
@@ -2339,6 +2368,14 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                 #[cfg(feature = "cgm-air")]
                 if air {
                     air_gap_event(ev);
+                    return 0;
+                }
+                #[cfg(feature = "cgm-eversense")]
+                if link == CgmLink::E3 {
+                    let sub = ev.__bindgen_anon_1.subscribe;
+                    if sub.attr_handle == E3_RSP_HANDLE {
+                        crate::eversense_app::on_subscribe(sub.cur_notify() != 0);
+                    }
                     return 0;
                 }
                 #[cfg(any(feature = "cgm-dexcom", feature = "cgm-air"))]
@@ -2360,7 +2397,20 @@ extern "C" fn cgm_gap_event(event: *mut sys::ble_gap_event, _arg: *mut c_void) -
                     }
                 }
             }
-            sys::BLE_GAP_EVENT_PASSKEY_ACTION | sys::BLE_GAP_EVENT_MTU =>
+            sys::BLE_GAP_EVENT_MTU => {
+                #[cfg(feature = "cgm-air")]
+                if air {
+                    air_gap_event(ev);
+                }
+                #[cfg(feature = "cgm-eversense")]
+                if link == CgmLink::E3 {
+                    let m = ev.__bindgen_anon_1.mtu;
+                    if cgm_slot(m.conn_handle) == 0 {
+                        crate::eversense_app::set_mtu(m.value);
+                    }
+                }
+            }
+            sys::BLE_GAP_EVENT_PASSKEY_ACTION =>
             {
                 #[cfg(feature = "cgm-air")]
                 if air {
@@ -2682,6 +2732,11 @@ extern "C" fn on_sync() {
 extern "C" fn on_reset(reason: c_int) {
     log::warn!("ble: Bluetooth host reset: {reason}");
     SYNCED.store(false, Ordering::SeqCst);
+    for slot in CGM_CONNS.iter() {
+        slot.store(CONN_NONE, Ordering::Relaxed);
+    }
+    #[cfg(feature = "cgm-eversense")]
+    crate::eversense_app::reset_link();
 }
 
 extern "C" fn host_task(_arg: *mut c_void) {
@@ -2694,6 +2749,12 @@ extern "C" fn host_task(_arg: *mut c_void) {
 // ---- public API --------------------------------------------------------------
 
 pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
+    #[cfg(feature = "cgm-eversense")]
+    crate::eversense_app::set_radio(crate::eversense_app::RadioHooks {
+        send: e3_send,
+        advertise: e3_advertise,
+        disconnect: e3_disconnect,
+    });
     unsafe {
         drop_stale_local_irk();
         YPSO_MODE.store(pump_mode == PUMP_YPSO, Ordering::Relaxed);
