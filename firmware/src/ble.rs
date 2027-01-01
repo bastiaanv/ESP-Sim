@@ -2833,6 +2833,7 @@ pub fn start(pump_mode: u8, fw: u8, adv_name: Option<&str>) {
         ble_store_config_init();
         sys::nimble_port_freertos_init(Some(host_task));
     }
+    spawn_house();
 }
 
 pub fn passkey() -> i32 {
@@ -2845,6 +2846,33 @@ pub fn pod_connected() -> bool {
 
 pub fn medtrum_connected() -> bool {
     MEDTRUM_CONN.load(Ordering::Relaxed) != CONN_NONE
+}
+
+/// The single driver of `adv_watch()` and `diag_line()`.
+///
+/// It lives here rather than in `cgm_app`'s tick because that tick is only
+/// compiled for Dexcom/Air: an E3-only image would lose the watchdog's grace
+/// path and stop advertising after a connect that never lands. Two drivers
+/// would double-advance `AdvWatch` and break the grace timing.
+fn spawn_house() {
+    let _ = thread::Builder::new()
+        .name("ble-house".into())
+        .stack_size(4096)
+        .spawn(|| {
+            let mut i = 0u32;
+            loop {
+                // `adv_watch` itself no-ops until sync; skip the diag line too
+                // so host startup does not log "radio not synced" every second.
+                if SYNCED.load(Ordering::Relaxed) {
+                    adv_watch(json_util::now_s());
+                    if i.is_multiple_of(60) {
+                        diag_line();
+                    }
+                }
+                i = i.wrapping_add(1);
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
 }
 
 pub fn adv_watch(now: i64) {

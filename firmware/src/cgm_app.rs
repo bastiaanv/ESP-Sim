@@ -324,10 +324,6 @@ mod inner {
                                 b.air.tick(&mut aio);
                             }
                         }
-                        crate::ble::adv_watch(json_util::now_s());
-                    }
-                    if i % 600 == 300 {
-                        crate::ble::diag_line();
                     }
                     #[cfg(feature = "cgm-air")]
                     if let Some(m) = BUNDLE.get() {
