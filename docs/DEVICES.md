@@ -113,7 +113,7 @@ Version 2 recordings (`AIRRPL2`) include expected app display values (glucose, o
 
 ## Eversense E3
 
-Compiled with `cgm-eversense` in `crates/espsim-cgm/src/eversense`. In the control panel's *CGM* page, choose *Eversense E3* (`kind` 12 in `/cgm/command`): the board stops the Dexcom/CareSens CGM and advertises as an E3 transmitter from a random static address of its own, with the pump (if any) still on its own advertising set.
+Compiled with `cgm-eversense` in `crates/espsim-cgm/src/eversense` — tick it in `espsim-config --cgms eversense`, or ask for the feature by hand. In the control panel's *CGM* page, choose *Eversense E3* (`kind` 12 in `/cgm/command`): the board stops the Dexcom/CareSens CGM and advertises as an E3 transmitter from a random static address of its own, with the pump (if any) still on its own advertising set.
 
 > **Use a test phone.** Readings are made up. Never let an app that controls a real pump or pod read them.
 
