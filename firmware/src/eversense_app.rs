@@ -322,6 +322,10 @@ pub fn reset_link() {
         ev.subscribed = false;
         ev.tx_len = 0;
         ev.mtu = MTU_MIN;
+        // The radio has no advertising set any more, so claim none: the tick
+        // below puts one up now instead of leaving it to the grace period.
+        ev.advertising = false;
+        ev.keepalive_due = false;
         ev.tick();
     });
 }
