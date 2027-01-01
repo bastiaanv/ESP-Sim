@@ -18,6 +18,19 @@ use alloc::vec::Vec;
 
 pub const E3_SERIAL_LEN: usize = 7;
 pub const E3_SENSOR_ID_LEN: usize = 10;
+// The service and its two characteristics. NimBLE wants the 128-bit value
+// reversed: c3230001-9308-47ae-ac12-3d030892a211,
+// 6eb0f021-a7ba-7e7d-66c9-6d813f01d273 (write), and
+// 6eb0f024-bd60-7aaa-25a7-0029573f4f23 (notify).
+pub const E3_SVC_UUID_LE: [u8; 16] = [
+    0x11, 0xa2, 0x92, 0x08, 0x03, 0x3d, 0x12, 0xac, 0xae, 0x47, 0x08, 0x93, 0x01, 0x00, 0x23, 0xc3,
+];
+pub const E3_REQ_UUID_LE: [u8; 16] = [
+    0x73, 0xd2, 0x01, 0x3f, 0x81, 0x6d, 0xc9, 0x66, 0x7d, 0x7e, 0xba, 0xa7, 0x21, 0xf0, 0xb0, 0x6e,
+];
+pub const E3_RSP_UUID_LE: [u8; 16] = [
+    0x23, 0x4f, 0x3f, 0x57, 0x29, 0x00, 0xa7, 0x25, 0xaa, 0x7a, 0x60, 0xbd, 0x24, 0xf0, 0xb0, 0x6e,
+];
 // Largest E3 answer: 16 bytes.
 pub const TX_MAX: usize = 24;
 // 12 hours of readings, one every 5 minutes.
@@ -409,6 +422,40 @@ fn trend_of(prev: u16, now: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The only automated check these bytes can get: the firmware crate has no
+    // host tests, and a reversed UUID is a silently wrong service.
+    fn dashed(le: &[u8; 16]) -> alloc::string::String {
+        use alloc::format;
+        let mut be = *le;
+        be.reverse();
+        let hex: alloc::vec::Vec<alloc::string::String> =
+            be.iter().map(|b| format!("{b:02x}")).collect();
+        format!(
+            "{}-{}-{}-{}-{}",
+            hex[0..4].concat(),
+            hex[4..6].concat(),
+            hex[6..8].concat(),
+            hex[8..10].concat(),
+            hex[10..16].concat()
+        )
+    }
+
+    #[test]
+    fn uuid_constants_spell_the_documented_uuids() {
+        assert_eq!(
+            dashed(&E3_SVC_UUID_LE),
+            "c3230001-9308-47ae-ac12-3d030892a211"
+        );
+        assert_eq!(
+            dashed(&E3_REQ_UUID_LE),
+            "6eb0f021-a7ba-7e7d-66c9-6d813f01d273"
+        );
+        assert_eq!(
+            dashed(&E3_RSP_UUID_LE),
+            "6eb0f024-bd60-7aaa-25a7-0029573f4f23"
+        );
+    }
 
     struct TestIo {
         now: i64,
