@@ -347,6 +347,20 @@ pub fn set_signal_loss(on: bool) {
     with_dev(|ev| ev.set_signal_loss(on));
 }
 
+/// The panel's glucose: the E3 centres its readings on it.
+pub fn set_glucose(glucose: u16, trend: i8) {
+    with_dev(|ev| ev.set_glucose(glucose, trend));
+}
+
+/// One reading now, with a random glucose as the Dexcom path does it.
+pub fn force_reading() {
+    let mut b = [0u8; 2];
+    json_util::random_bytes(&mut b);
+    let g = 40 + (u16::from_le_bytes(b) % 361);
+    log::info!("e3: forced reading {g} mg/dL");
+    with_dev(|ev| ev.add_reading(g));
+}
+
 pub fn status_json() -> Option<String> {
     let g = E3.lock().unwrap();
     let ev = g.as_ref()?;

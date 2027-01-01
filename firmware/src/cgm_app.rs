@@ -755,6 +755,10 @@ mod inner {
                         return Err("trend is -50 to 50");
                     }
                     b.cgm.set_glucose(&mut io, g as u16, t as i8);
+                    #[cfg(feature = "cgm-eversense")]
+                    if crate::eversense_app::is_active() {
+                        crate::eversense_app::set_glucose(g as u16, t as i8);
+                    }
                 }
                 "cgmState" => {
                     let s = json_util::j_i64(&v, "state").ok_or("state is 0 to 255")?;
@@ -848,7 +852,13 @@ mod inner {
                 }
                 "cgmForceAdvertise" => b.cgm.force_advertise(&mut io),
                 "cgmStopAdvertise" => b.cgm.stop_advertise(&mut io),
-                "cgmForceReading" => b.cgm.force_reading(&mut io),
+                "cgmForceReading" => {
+                    b.cgm.force_reading(&mut io);
+                    #[cfg(feature = "cgm-eversense")]
+                    if crate::eversense_app::is_active() {
+                        crate::eversense_app::force_reading();
+                    }
+                }
                 "cgmSkipWarmup" => b.cgm.skip_warmup(&mut io),
                 _ => return Err("unknown CGM command"),
             }
